@@ -411,6 +411,8 @@ public sealed class DenialClaimReportController : Controller
                 await _repo.GetInsightCountsAsync(connectionString, ct), StringComparer.Ordinal);
             if (model.Insight.IsEditableTab)
                 model.Insight.Categories = await LoadCategoriesAsync(connectionString, ct);
+            if (model.Insight.CanImport)
+                model.Insight.LastImport = await _repo.GetLastInsightImportAsync(connectionString, model.Insight.Bucket, ct);
         }
         catch (Exception ex)
         {
@@ -558,6 +560,8 @@ public sealed class DenialClaimReportController : Controller
                 await _repo.GetInsightCountsAsync(connectionString, ct), StringComparer.Ordinal);
             if (panel.IsEditableTab)
                 panel.Categories = await LoadCategoriesAsync(connectionString, ct);
+            if (panel.CanImport)
+                panel.LastImport = await _repo.GetLastInsightImportAsync(connectionString, panel.Bucket, ct);
         }
         catch (Exception ex)
         {
@@ -682,9 +686,12 @@ public sealed class DenialClaimReportController : Controller
             row.WeekStart = weekStart;
         }
 
+        // Every row this import writes carries the batch id, so "Delete last import" can undo it.
+        var batchId = Guid.NewGuid();
+
         if (intoPrevious)
             return await ImportIntoPreviousWeekAsync(
-                connectionString, labName, validation, previousMode, weekStart, ct);
+                connectionString, labName, validation, previousMode, weekStart, batchId, insightFile.FileName, ct);
 
         try
         {
@@ -712,7 +719,9 @@ public sealed class DenialClaimReportController : Controller
                     : string.Empty;
             }
 
-            var result = await _repo.SaveInsightsAsync(connectionString, validation.Rows, CurrentUser, ct);
+            var result = await _repo.SaveInsightsAsync(connectionString, validation.Rows, CurrentUser, ct, batchId);
+            await RecordImportAsync(connectionString, batchId, DenialInsightBuckets.Current, weekStart,
+                replaceCurrentWeek ? "replace" : "roll", insightFile.FileName, result, ct);
             await RequestInsightSnapshotAsync(labName, $"Current Week import: {insightFile.FileName}");
 
             var message = $"Imported {result.Inserted + result.Updated:N0} row(s) into Current Week for {labName}."
@@ -743,7 +752,7 @@ public sealed class DenialClaimReportController : Controller
     /// </remarks>
     private async Task<IActionResult> ImportIntoPreviousWeekAsync(
         string connectionString, string labName, DenialInsightValidationResult validation,
-        string? previousMode, DateTime weekStart, CancellationToken ct)
+        string? previousMode, DateTime weekStart, Guid batchId, string? fileName, CancellationToken ct)
     {
         var overwrite = string.Equals(previousMode, "override", StringComparison.OrdinalIgnoreCase);
 
@@ -759,7 +768,9 @@ public sealed class DenialClaimReportController : Controller
                     : string.Empty;
             }
 
-            var result = await _repo.SaveInsightsAsync(connectionString, validation.Rows, CurrentUser, ct);
+            var result = await _repo.SaveInsightsAsync(connectionString, validation.Rows, CurrentUser, ct, batchId);
+            await RecordImportAsync(connectionString, batchId, DenialInsightBuckets.Previous, weekStart,
+                overwrite ? "override" : "append", fileName, result, ct);
             await RequestInsightSnapshotAsync(labName, "Previous Week import");
 
             var message =
@@ -901,6 +912,60 @@ public sealed class DenialClaimReportController : Controller
         {
             _logger.LogError(ex, "Denial insight row {Id} could not be deleted for lab {Lab}.", id, labName);
             return Redirect(InsightError("The insight row could not be deleted.", labName, bucket));
+        }
+    }
+
+    /// <summary>
+    /// Logs an import so it can be undone. A failure here only costs the undo - the rows are already
+    /// saved - so it is logged and swallowed rather than reported as a failed import.
+    /// </summary>
+    private async Task RecordImportAsync(string connectionString, Guid batchId, string bucket, DateTime weekStart,
+                                         string mode, string? fileName, DenialInsightUploadResult result, CancellationToken ct)
+    {
+        try
+        {
+            await _repo.RecordInsightImportAsync(connectionString, new DenialInsightImportInfo(
+                batchId, bucket, weekStart, mode, fileName, result.Inserted + result.Updated,
+                CurrentUser, DateTime.UtcNow), ct);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Denial insight import {BatchId} saved but could not be logged; it cannot be undone.", batchId);
+        }
+    }
+
+    /// <summary>
+    /// "Delete last import": removes the rows the newest import on this tab wrote - for a workbook
+    /// uploaded to the wrong week. Only the newest import on the tab, and only the one the page showed.
+    /// </summary>
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> DeleteLastImport(string? lab, string? bucket, Guid batchId, CancellationToken ct)
+    {
+        var target = DenialInsightBuckets.Normalize(bucket);
+
+        if (!await CanInsightAsync(KeyInsightAction.Import, ct))
+            return Redirect(InsightError("You do not have permission to delete an import.", lab, target));
+
+        if (!TryResolveLab(lab, out var labName, out var connectionString, out var error))
+            return Redirect(InsightError(error, lab, target));
+
+        try
+        {
+            var deleted = await _repo.DeleteInsightImportAsync(connectionString, target, batchId, CurrentUser, ct);
+            if (deleted is null)
+                return Redirect(InsightError(
+                    "That import is no longer the latest one on this tab, so nothing was deleted. Reload and try again.",
+                    labName, target));
+
+            await RequestInsightSnapshotAsync(labName, $"Deleted last {target} Week import");
+            var tabName = target == DenialInsightBuckets.Previous ? "Previous Week" : "Current Week";
+            return Redirect(InsightOk($"Deleted the last import: {deleted:N0} row(s) removed from {tabName}.", labName, target));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Deleting denial insight import {BatchId} failed for lab {Lab}.", batchId, labName);
+            return Redirect(InsightError("The import could not be deleted. Nothing was changed.", labName, target));
         }
     }
 

@@ -133,7 +133,7 @@ internal static class RevenueAnalysisHtmlWriter
     private sealed class Derived
     {
         public required string[] Ar, Cs, Bm, DCode, DDesc, DCat, AgeCat, Panel, PayerType, Payer, Clinic, Referring;
-        public required int[] Aging;
+        public required int[] Aging, FullyPaid, Denied;
         public required int?[] PaidDate;
     }
 
@@ -144,7 +144,8 @@ internal static class RevenueAnalysisHtmlWriter
         {
             Ar = new string[n], Cs = new string[n], Bm = new string[n], DCode = new string[n], DDesc = new string[n],
             DCat = new string[n], AgeCat = new string[n], Panel = new string[n], PayerType = new string[n],
-            Payer = new string[n], Clinic = new string[n], Referring = new string[n], Aging = new int[n], PaidDate = new int?[n]
+            Payer = new string[n], Clinic = new string[n], Referring = new string[n], Aging = new int[n], PaidDate = new int?[n],
+            FullyPaid = new int[n], Denied = new int[n]
         };
 
         for (int i = 0; i < n; i++)
@@ -163,8 +164,12 @@ internal static class RevenueAnalysisHtmlWriter
             d.DCode[i] = code;
             if (code.Length > 0)
             {
-                var hit = codes.Select(x => ctx.DenialMaster.TryGetValue(x, out var m) ? m : default)
-                    .FirstOrDefault(m => m.Category is { Length: > 0 } || m.Description is { Length: > 0 });
+                // The first code with a category; failing that, the first with a description. A claim
+                // with "CO-P12, CO-50" must not stay uncategorized because P12 happened to come first.
+                var known = codes.Select(x => ctx.DenialMaster.TryGetValue(x, out var m) ? m : default).ToArray();
+                var hit = known.FirstOrDefault(m => m.Category is { Length: > 0 });
+                if (hit.Category is not { Length: > 0 })
+                    hit = known.FirstOrDefault(m => m.Description is { Length: > 0 });
                 d.DDesc[i] = hit.Description ?? "";
                 d.DCat[i] = hit.Category is { Length: > 0 } ? hit.Category : "Uncategorized denial code";
             }
@@ -176,8 +181,10 @@ internal static class RevenueAnalysisHtmlWriter
             var nonCollectible = codes.Any(ctx.NonCollectible.Contains);
 
             d.Ar[i] = ArCategory(c, code.Length > 0);
-            d.Cs[i] = ClaimStatus(c, d.Ar[i], code.Length > 0, nonCollectible);
+            d.Cs[i] = ClaimStatus(c, d.Ar[i], nonCollectible);
             d.Bm[i] = BillingMethod(c);
+            d.FullyPaid[i] = IsFullyPaid(c) ? 1 : 0;
+            d.Denied[i] = IsDenied(c, code.Length > 0) ? 1 : 0;
 
             var aging = c.Dos is { } dos ? Math.Max(0, genDay - dos) : 0;
             d.Aging[i] = aging;
@@ -189,68 +196,95 @@ internal static class RevenueAnalysisHtmlWriter
 
     private static string Or(string value, string fallback) => value.Length > 0 ? value : fallback;
 
-    /// <summary>
-    /// The claim's AR Category. The LIS claim status leads; balances decide where a status alone is
-    /// ambiguous (a "Partially Paid" claim with nothing left owing is closed), and a status the
-    /// mapping does not recognise falls back to the balances entirely.
-    /// </summary>
+    // ---------------------------------------------------------------------------------------------
+    // Reporting Team logic v1.1 (docs/dashboard/ReportingTeam_Dashboard_logics_v1.1.xlsx): the
+    // measures are driven by the LIS ClaimStatus, not by balances. The claim journey maps
+    //   Fully Paid / Fully Adjusted -> Closed Claims       Partially Paid -> Partially Paid & Outstanding
+    //   Patient Balance / Responsibility -> Patient AR     Fully Denied -> Denied
+    //   No Response -> Non Responded AR                    Partially Adjusted -> Partially Adjusted
+    //   0 Billed Charges (or a $0 charge) -> $0 Billed Charges.
+    // Partially Denied is not on the journey; it sits with Partially Paid & Outstanding (part paid,
+    // part denied) and counts as a denial below. A status the mapping does not recognise, or a lab
+    // with no ClaimStatus, falls back to the balances.
+    // ---------------------------------------------------------------------------------------------
+
+    private static string Status(RaClaim c) => c.Status.Trim().ToLowerInvariant();
+
+    private static bool Has(string s, params string[] parts) => parts.Any(p => s.Contains(p, StringComparison.Ordinal));
+
     internal static string ArCategory(RaClaim c, bool hasDenialCode)
     {
         if (c.Ch <= Cent) return ArZero;
-        var s = c.Status.Trim().ToLowerInvariant();
-        bool insOpen = c.Ib > Cent, patOpen = c.Pb > Cent, paid = c.Tp > Cent, adjusted = c.Adj > Cent;
+        var s = Status(c);
 
-        string ByBalance()
+        if (Has(s, "0 billed", "zero billed")) return ArZero;
+        if (Has(s, "partially adjusted", "partial adjusted")) return ArPartiallyAdjusted;
+        if (Has(s, "partially paid", "partial paid", "partially denied", "partial denied")) return ArPartiallyPaid;
+        if (Has(s, "fully paid", "fully adjusted", "void", "closed") || s is "paid" or "adjusted") return ArClosed;
+        if (Has(s, "denied", "denial", "rejected", "w/o payment", "without payment")) return ArDenied;
+        if (Has(s, "patient payment")) return c.Pb > Cent ? ArPatient : ArClosed;
+        if (Has(s, "patient")) return ArPatient;
+        if (Has(s, "no response", "unbilled", "not billed", "pending", "submitted", "in process")) return ArNoResponse;
+
+        // No usable status: decide from the balances.
+        if (c.Ib > Cent)
         {
-            if (insOpen)
-            {
-                if (paid) return ArPartiallyPaid;
-                if (adjusted) return ArPartiallyAdjusted;
-                return hasDenialCode ? ArDenied : ArNoResponse;
-            }
-            return patOpen ? ArPatient : ArClosed;
+            if (c.Tp > Cent) return ArPartiallyPaid;
+            if (c.Adj > Cent) return ArPartiallyAdjusted;
+            return hasDenialCode ? ArDenied : ArNoResponse;
         }
-        string Settled() => patOpen ? ArPatient : ArClosed;
-
-        if (s.Length == 0) return ByBalance();
-        if (s.Contains("void")) return ArClosed;
-        if (s.Contains("no response") || s.Contains("unbilled") || s.Contains("not billed") || s.Contains("pending")
-            || s.Contains("submitted") || s.Contains("in process") || s.Contains("open"))
-            return paid || adjusted ? ByBalance() : ArNoResponse;
-        if (s.Contains("partially denied") || s.Contains("partial denied") || s.Contains("partially paid") || s.Contains("partial paid"))
-            return insOpen ? ArPartiallyPaid : Settled();
-        if (s.Contains("partially adjusted") || s.Contains("partial adjusted"))
-            return insOpen ? ArPartiallyAdjusted : Settled();
-        if (s.Contains("denied") || s.Contains("denial") || s.Contains("rejected") || s.Contains("w/o payment") || s.Contains("without payment"))
-            return insOpen ? ArDenied : Settled();
-        if (s.Contains("patient"))
-            return patOpen ? ArPatient : insOpen ? ByBalance() : ArClosed;
-        if (s.Contains("fully paid") || s.Contains("fully adjusted") || s == "paid" || s == "adjusted" || s.Contains("closed"))
-            return insOpen ? ByBalance() : Settled();
-        return ByBalance();
+        return c.Pb > Cent ? ArPatient : ArClosed;
     }
 
     /// <summary>
-    /// The claim's collectibility, a second lens on the same balances: settled, adjusted off, owed
-    /// by the patient, or owed by the payer - and payer AR on a non-collectible denial code is called out.
+    /// The AR Queue's second level: Closed -> Fully Paid / Fully Adjusted; Non Responder -> Possible
+    /// Collectible; Denied, Partially Paid and Partially Adjusted -> Non Collectible when the denial
+    /// code is on the non-collectible master, else Possible Collectible; Patient AR -> Patient Responsibility.
     /// </summary>
-    internal static string ClaimStatus(RaClaim c, string ar, bool hasDenialCode, bool nonCollectible)
+    internal static string ClaimStatus(RaClaim c, string ar, bool nonCollectible)
     {
-        if (ar == ArZero) return CsZero;
-        if (c.Ib > Cent) return hasDenialCode && nonCollectible ? CsNonCollectible : CsCollectible;
-        if (c.Pb > Cent) return CsPatient;
-        return c.Tp > Cent ? CsPaid : CsAdjusted;
+        switch (ar)
+        {
+            case ArZero: return CsZero;
+            case ArPatient: return CsPatient;
+            case ArNoResponse: return CsCollectible;
+            case ArClosed:
+                var s = Status(c);
+                if (Has(s, "adjust", "void")) return CsAdjusted;
+                return Has(s, "paid") || c.Tp > Cent ? CsPaid : CsAdjusted;
+            default:
+                return nonCollectible ? CsNonCollectible : CsCollectible;
+        }
     }
 
-    /// <summary>Who carries the charge: insurance, the patient, both, or the ordering client.</summary>
+    /// <summary>Fully Paid rate numerator: ClaimStatus = Fully Paid (balances when the lab has no status).</summary>
+    internal static bool IsFullyPaid(RaClaim c)
+    {
+        var s = Status(c);
+        if (s.Length == 0) return c.Tp > Cent && c.Ib <= Cent;
+        return Has(s, "fully paid") || s == "paid";
+    }
+
+    /// <summary>
+    /// A denied claim: ClaimStatus Fully Denied, Partially Denied or Partially Paid AND a denial code
+    /// on the claim. Without a status column, any claim carrying a denial code.
+    /// </summary>
+    internal static bool IsDenied(RaClaim c, bool hasDenialCode)
+    {
+        if (!hasDenialCode) return false;
+        var s = Status(c);
+        if (s.Length == 0) return true;
+        if (Has(s, "partially adjusted", "partial adjusted")) return false;
+        return Has(s, "denied", "denial", "rejected", "partially paid", "partial paid");
+    }
+
+    /// <summary>The claim's Bill Type: Insurance, Self Pay or Client Bill.</summary>
     internal static string BillingMethod(RaClaim c)
     {
         var p = (c.PayerType + " " + c.Payer).ToLowerInvariant();
         if (p.Contains("client")) return "Client Bill";
-        var selfPay = c.Payer.Length == 0 || p.Contains("self") || p.Contains("patient pay") || p.Contains("cash")
-                      || p.Contains("uninsured") || p.Contains("no insurance");
-        if (selfPay) return c.Ch <= Cent ? "No Bill / No Insurance" : "Patient Only";
-        return c.Pp > Cent || c.Pb > Cent ? "Insurance & Patient" : "Insurance Only";
+        if (c.Payer.Length == 0 || Has(p, "self", "patient pay", "cash", "uninsured", "no insurance")) return "Self Pay";
+        return "Insurance";
     }
 
     // ---------------------------------------------------------------- blobs
@@ -299,6 +333,8 @@ internal static class RevenueAnalysisHtmlWriter
         WriteDict(w, "dcat", d.DCat);
         WriteDict(w, "ar", d.Ar);
         WriteDict(w, "cs", d.Cs);
+        WriteFlags(w, "fp", d.FullyPaid);
+        WriteFlags(w, "den", d.Denied);
         w.WriteEndObject();
     }
 
@@ -315,7 +351,18 @@ internal static class RevenueAnalysisHtmlWriter
         WriteDict(w, "mods", lines.Select(l => l.Mods).ToArray());
         WriteDict(w, "ot", lines.Select(l => l.Panel).ToArray());
         WriteDict(w, "rp", lines.Select(l => l.Referring).ToArray());
+        // Only when the lab has a Pay Status: the page falls back to dollar-based CPT measures without it.
+        if (lines.Any(l => l.PayStatus.Length > 0))
+            WriteDict(w, "ps", lines.Select(l => l.PayStatus).ToArray());
         w.WriteEndObject();
+    }
+
+    private static void WriteFlags(Utf8JsonWriter w, string name, int[] flags)
+    {
+        w.WriteStartArray(name);
+        foreach (var f in flags) w.WriteNumberValue(f);
+        w.WriteEndArray();
+        w.Flush();
     }
 
     private static void WriteLineMoney(Utf8JsonWriter w, RaLine[] lines)

@@ -130,6 +130,12 @@ public sealed class DenialInsightPanelViewModel
 
     public DateTime CurrentWeekStart { get; set; }
 
+    /// <summary>
+    /// The newest import on this tab that has not been undone, for the "Delete last import" button.
+    /// Null for users who cannot import, and for imports made before imports were logged.
+    /// </summary>
+    public LabMetricsDashboard.Services.DenialInsightImportInfo? LastImport { get; set; }
+
     // Column totals for the footer row.
     public int TotalDenials => Rows.Sum(r => r.NoOfDenials);
     public decimal TotalBalance => Rows.Sum(r => r.TotalBalance);

@@ -1,4 +1,5 @@
 using LabMetricsDashboard.Models;
+using LabMetricsDashboard.Models.Menu;
 using LabMetricsDashboard.Services;
 using LabMetricsDashboard.Services.Security;
 using Microsoft.AspNetCore.Authentication;
@@ -35,6 +36,7 @@ public class AccountController : Controller
     private readonly IUserMailApiClient _userMail;
     private readonly LoginCodeOptions _codeOptions;
     private readonly IDataProtector _codeProtector;
+    private readonly IMenuService _menuService;
 
     public AccountController(
         IUserManagementRepository repo,
@@ -48,8 +50,10 @@ public class AccountController : Controller
         ILoginCodeRepository loginCodes,
         IUserMailApiClient userMail,
         IOptions<LoginCodeOptions> codeOptions,
-        IDataProtectionProvider dataProtection)
+        IDataProtectionProvider dataProtection,
+        IMenuService menuService)
     {
+        _menuService = menuService;
         _repo = repo;
         _hasher = hasher;
         _signIn = signIn;
@@ -546,9 +550,15 @@ public class AccountController : Controller
             IsEssential = true
         });
 
-        // AR and AR Workbench users go directly to the AR Workbench.
+        // AR and AR Workbench users go directly to the AR Workbench - unless their roles also have
+        // dashboard menus mapped (e.g. an Account Manager given some standard reports). Those land
+        // here on the Report Control Board, and the navbar carries an AR Workbench link instead.
         if (result.IsDenialWorkflowUser)
         {
+            var dashboardLanding = await GetDashboardLandingAsync(result.Principal!);
+            if (dashboardLanding is not null)
+                return Redirect(dashboardLanding);
+
             var workflowUrl = _configuration["DenialWorkflowReactUrl"];
             if (!string.IsNullOrWhiteSpace(workflowUrl))
             {
@@ -564,6 +574,44 @@ public class AccountController : Controller
         // via the lmd_selected_lab cookie above, so the Revenue dashboard opens on the right lab.
         return RedirectToAction("Index", "ReportBoard");
     }
+
+    /// <summary>
+    /// Where a Denial Workflow user with dashboard menus should land, or null when every menu they
+    /// have is the AR Workbench one (or the menu could not be loaded) - they then go to ARWB as before.
+    /// The Report Control Board when their menus allow it, else their first dashboard menu link.
+    /// </summary>
+    private async Task<string?> GetDashboardLandingAsync(ClaimsPrincipal principal)
+    {
+        // The cookie only reaches HttpContext.User on the next request, but the menu API token is
+        // built from HttpContext.User - so act as the new principal for the rest of this request.
+        HttpContext.User = principal;
+        var ct = HttpContext.RequestAborted;
+        try
+        {
+            var menu = await _menuService.GetMenuForUserAsync(principal, ct);
+            var dashboardLinks = menu
+                .Where(m => !m.IsDisabled)
+                .SelectMany(m => m.HasLink ? new[] { m }.Concat(m.Children) : m.Children)
+                .Where(m => !m.IsDisabled && m.HasLink && !IsDenialWorkflowMenu(m))
+                .ToList();
+            if (dashboardLinks.Count == 0) return null;
+
+            if (await _menuService.CanAccessAsync(principal, null, "ReportBoard", "Index", ct))
+                return Url.Action("Index", "ReportBoard");
+
+            var first = dashboardLinks[0];
+            return Url.Action(first.ActionName, first.ControllerName, new { area = first.AreaName ?? string.Empty });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not read the menu for {User} at sign-in; sending them to the AR Workbench.", principal.Identity?.Name);
+            return null;
+        }
+    }
+
+    private static bool IsDenialWorkflowMenu(MenuItemVm item)
+        => string.Equals(item.ControllerName, "DenialWorkflow", StringComparison.OrdinalIgnoreCase)
+           && string.Equals(item.ActionName, "Index", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The audit trail must never be the reason a sign-in fails.</summary>
     private async Task AuditAsync(int? labUserId, string? loginValue, string provider, bool succeeded, string? reason)

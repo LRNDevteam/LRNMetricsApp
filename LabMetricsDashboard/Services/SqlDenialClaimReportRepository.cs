@@ -76,8 +76,28 @@ public interface IDenialClaimReportRepository
     /// </summary>
     Task<IReadOnlyList<string>> GetInsightCategoriesAsync(string connectionString, CancellationToken ct);
 
-    /// <summary>Upsert by (Bucket, WeekStart, DenialCode, PayerName) - a template row's identity.</summary>
-    Task<DenialInsightUploadResult> SaveInsightsAsync(string connectionString, IReadOnlyList<DenialInsightRow> rows, string userName, CancellationToken ct);
+    /// <summary>
+    /// Upsert by (Bucket, WeekStart, DenialCode, PayerName) - a template row's identity. An import
+    /// passes <paramref name="importBatchId"/>, which is stamped on every row it inserts or refreshes
+    /// so <see cref="DeleteInsightImportAsync"/> can take that upload back out.
+    /// </summary>
+    Task<DenialInsightUploadResult> SaveInsightsAsync(string connectionString, IReadOnlyList<DenialInsightRow> rows, string userName, CancellationToken ct, Guid? importBatchId = null);
+
+    /// <summary>Logs one workbook import, so it can be listed and undone later.</summary>
+    Task RecordInsightImportAsync(string connectionString, DenialInsightImportInfo import, CancellationToken ct);
+
+    /// <summary>
+    /// The newest import into <paramref name="bucket"/> that has not been undone, with how many of its
+    /// rows are still on that tab. Null when there is none.
+    /// </summary>
+    Task<DenialInsightImportInfo?> GetLastInsightImportAsync(string connectionString, string bucket, CancellationToken ct);
+
+    /// <summary>
+    /// Deletes the rows one import wrote that are still on <paramref name="bucket"/>, and marks the import
+    /// undone. Refuses (returns null) unless <paramref name="batchId"/> is still the newest import on
+    /// that tab, so a stale page cannot delete an older upload than the one it showed.
+    /// </summary>
+    Task<int?> DeleteInsightImportAsync(string connectionString, string bucket, Guid batchId, string userName, CancellationToken ct);
 
     /// <summary>Deletes one insight row by its id. Returns false when the row was already gone.</summary>
     Task<bool> DeleteInsightAsync(string connectionString, long id, CancellationToken ct);
@@ -100,6 +120,21 @@ public sealed record DeniedClaimExportQuery(string Sql, IReadOnlyList<string> Co
 
 /// <summary>What an import's roll-forward moved, reported back on the page.</summary>
 public sealed record DenialInsightRollResult(int RolledToPrevious, int Archived);
+
+/// <summary>One Denial Insight workbook import (dbo.DenialClaimLevelInsightImport).</summary>
+public sealed record DenialInsightImportInfo(
+    Guid BatchId,
+    string Bucket,
+    DateTime WeekStart,
+    string Mode,
+    string? FileName,
+    int RowCount,
+    string? ImportedBy,
+    DateTime ImportedOn)
+{
+    /// <summary>Rows of this import still on its tab - what an undo would delete now.</summary>
+    public int LiveRowCount { get; init; }
+}
 
 /// <summary>
 /// One page of claim rows, as name/value pairs keyed by the column the catalog asked for. Kept
@@ -864,7 +899,8 @@ WHERE  NULLIF(LTRIM(RTRIM(ActionCategory)), '') IS NOT NULL;";
     }
 
     public async Task<DenialInsightUploadResult> SaveInsightsAsync(
-        string connectionString, IReadOnlyList<DenialInsightRow> rows, string userName, CancellationToken ct)
+        string connectionString, IReadOnlyList<DenialInsightRow> rows, string userName, CancellationToken ct,
+        Guid? importBatchId = null)
     {
         var result = new DenialInsightUploadResult();
         if (rows.Count == 0) return result;
@@ -902,7 +938,8 @@ BEGIN
         Observation = @Observation, Data = @Data, ActionCategory = @ActionCategory, Action = @Action,
         FeedbackResponse = @FeedbackResponse, Responsibility = @Responsibility,
         DiscussionDate = @DiscussionDate, ETA = @Eta, ClosedDate = @ClosedDate, Status = @Status,
-        UpdatedOn = SYSUTCDATETIME(), UpdatedBy = @UpdatedBy
+        UpdatedOn = SYSUTCDATETIME(), UpdatedBy = @UpdatedBy,
+        ImportBatchId = ISNULL(@ImportBatchId, ImportBatchId)
     WHERE Bucket = @Bucket AND WeekStart = @WeekStart
       AND DenialCode = @DenialCode AND ISNULL(PayerName, '') = ISNULL(@PayerName, '');
 
@@ -912,12 +949,12 @@ BEGIN
             (Bucket, WeekStart, SortOrder, DenialCode, DenialDescription, PayerName, NoOfDenials,
              TotalBalance, InsuranceNoOfDenials, InsuranceBalance, ImpactPercentageText, Observation, Data,
              ActionCategory, Action, FeedbackResponse, Responsibility, DiscussionDate, ETA, ClosedDate,
-             Status, UpdatedOn, UpdatedBy)
+             Status, UpdatedOn, UpdatedBy, ImportBatchId)
         VALUES
             (@Bucket, @WeekStart, @SortOrder, @DenialCode, @DenialDescription, @PayerName, @NoOfDenials,
              @TotalBalance, @InsuranceNoOfDenials, @InsuranceBalance, @ImpactPercentageText, @Observation, @Data,
              @ActionCategory, @Action, @FeedbackResponse, @Responsibility, @DiscussionDate, @Eta, @ClosedDate,
-             @Status, SYSUTCDATETIME(), @UpdatedBy);
+             @Status, SYSUTCDATETIME(), @UpdatedBy, @ImportBatchId);
         SELECT CAST(1 AS bit);
     END
     ELSE
@@ -957,6 +994,8 @@ END";
                 cmd.Parameters.Add("@ClosedDate", SqlDbType.Date).Value = (object?)row.ClosedDate?.Date ?? DBNull.Value;
                 cmd.Parameters.Add("@Status", SqlDbType.NVarChar, 50).Value = Db(row.Status);
                 cmd.Parameters.Add("@UpdatedBy", SqlDbType.NVarChar, 200).Value = Db(userName);
+                cmd.Parameters.Add("@ImportBatchId", SqlDbType.UniqueIdentifier).Value =
+                    (object?)importBatchId ?? DBNull.Value;
 
                 var inserted = Convert.ToBoolean(await cmd.ExecuteScalarAsync(ct));
                 if (inserted) result.Inserted++; else result.Updated++;
@@ -1124,6 +1163,112 @@ SELECT @@ROWCOUNT;";
         }
     }
 
+    private const string InsightImportTable = "dbo.DenialClaimLevelInsightImport";
+
+    public async Task RecordInsightImportAsync(string connectionString, DenialInsightImportInfo import, CancellationToken ct)
+    {
+        await using var conn = new SqlConnection(connectionString);
+        await conn.OpenAsync(ct);
+        await EnsureInsightTableAsync(conn, ct);
+
+        var sql = $@"
+INSERT {InsightImportTable} (BatchId, Bucket, WeekStart, Mode, FileName, [RowCount], ImportedBy, ImportedOn)
+VALUES (@BatchId, @Bucket, @WeekStart, @Mode, @FileName, @RowCount, @ImportedBy, SYSUTCDATETIME());";
+
+        await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 60 };
+        cmd.Parameters.Add("@BatchId", SqlDbType.UniqueIdentifier).Value = import.BatchId;
+        cmd.Parameters.Add("@Bucket", SqlDbType.NVarChar, 20).Value = DenialInsightBuckets.Normalize(import.Bucket);
+        cmd.Parameters.Add("@WeekStart", SqlDbType.Date).Value = import.WeekStart.Date;
+        cmd.Parameters.Add("@Mode", SqlDbType.NVarChar, 20).Value = Truncate(import.Mode ?? string.Empty, 20);
+        cmd.Parameters.Add("@FileName", SqlDbType.NVarChar, 260).Value = Db(Truncate(import.FileName ?? string.Empty, 260));
+        cmd.Parameters.Add("@RowCount", SqlDbType.Int).Value = import.RowCount;
+        cmd.Parameters.Add("@ImportedBy", SqlDbType.NVarChar, 200).Value = Db(import.ImportedBy);
+        await cmd.ExecuteNonQueryAsync(ct);
+    }
+
+    public async Task<DenialInsightImportInfo?> GetLastInsightImportAsync(string connectionString, string bucket, CancellationToken ct)
+    {
+        await using var conn = new SqlConnection(connectionString);
+        await conn.OpenAsync(ct);
+        await EnsureInsightTableAsync(conn, ct);
+        return await ReadLastImportAsync(conn, null, DenialInsightBuckets.Normalize(bucket), ct);
+    }
+
+    private static async Task<DenialInsightImportInfo?> ReadLastImportAsync(
+        SqlConnection conn, SqlTransaction? tx, string bucket, CancellationToken ct)
+    {
+        var sql = $@"
+SELECT TOP (1) i.BatchId, i.Bucket, i.WeekStart, i.Mode, i.FileName, i.[RowCount], i.ImportedBy, i.ImportedOn,
+       (SELECT COUNT(1) FROM {InsightTable} r WHERE r.ImportBatchId = i.BatchId AND r.Bucket = i.Bucket) AS LiveRowCount
+FROM   {InsightImportTable} i {(tx is null ? string.Empty : "WITH (UPDLOCK, HOLDLOCK)")}
+WHERE  i.Bucket = @Bucket AND i.UndoneOn IS NULL
+ORDER BY i.ImportedOn DESC, i.Id DESC;";
+
+        await using var cmd = new SqlCommand(sql, conn, tx) { CommandTimeout = 60 };
+        cmd.Parameters.Add("@Bucket", SqlDbType.NVarChar, 20).Value = bucket;
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        if (!await reader.ReadAsync(ct)) return null;
+
+        return new DenialInsightImportInfo(
+            reader.GetGuid(0),
+            reader.GetString(1),
+            reader.GetDateTime(2),
+            reader.IsDBNull(3) ? string.Empty : reader.GetString(3),
+            reader.IsDBNull(4) ? null : reader.GetString(4),
+            reader.GetInt32(5),
+            reader.IsDBNull(6) ? null : reader.GetString(6),
+            DateTime.SpecifyKind(reader.GetDateTime(7), DateTimeKind.Utc))
+        {
+            LiveRowCount = reader.GetInt32(8)
+        };
+    }
+
+    public async Task<int?> DeleteInsightImportAsync(
+        string connectionString, string bucket, Guid batchId, string userName, CancellationToken ct)
+    {
+        await using var conn = new SqlConnection(connectionString);
+        await conn.OpenAsync(ct);
+        await EnsureInsightTableAsync(conn, ct);
+
+        var normalized = DenialInsightBuckets.Normalize(bucket);
+        await using var tx = (SqlTransaction)await conn.BeginTransactionAsync(ct);
+        try
+        {
+            var last = await ReadLastImportAsync(conn, tx, normalized, ct);
+            if (last is null || last.BatchId != batchId)
+            {
+                await tx.RollbackAsync(CancellationToken.None);
+                return null;
+            }
+
+            // Only the rows still on this tab: a Current Week import that has since rolled into
+            // Previous Week is history now, and undoing the Current tab must not reach into it.
+            var sql = $@"
+DELETE FROM {InsightTable} WHERE ImportBatchId = @BatchId AND Bucket = @Bucket;
+DECLARE @Deleted int = @@ROWCOUNT;
+
+UPDATE {InsightImportTable}
+SET    UndoneOn = SYSUTCDATETIME(), UndoneBy = @UndoneBy
+WHERE  BatchId = @BatchId AND Bucket = @Bucket;
+
+SELECT @Deleted;";
+
+            await using var cmd = new SqlCommand(sql, conn, tx) { CommandTimeout = 120 };
+            cmd.Parameters.Add("@BatchId", SqlDbType.UniqueIdentifier).Value = batchId;
+            cmd.Parameters.Add("@Bucket", SqlDbType.NVarChar, 20).Value = normalized;
+            cmd.Parameters.Add("@UndoneBy", SqlDbType.NVarChar, 200).Value = Db(userName);
+
+            var deleted = Convert.ToInt32(await cmd.ExecuteScalarAsync(ct) ?? 0);
+            await tx.CommitAsync(ct);
+            return deleted;
+        }
+        catch
+        {
+            await tx.RollbackAsync(CancellationToken.None);
+            throw;
+        }
+    }
+
     private static async Task<int> ReadCountAsync(SqlDataReader reader, CancellationToken ct) =>
         await reader.ReadAsync(ct) && !reader.IsDBNull(0) ? reader.GetInt32(0) : 0;
 
@@ -1199,6 +1344,32 @@ SELECT @@ROWCOUNT;";
             -- Database/LabMetricsDashboard/Alter_DenialClaimLevelInsight_ImpactText.sql.
             IF COL_LENGTH('dbo.DenialClaimLevelInsight', 'ImpactPercentageText') IS NULL
                 ALTER TABLE dbo.DenialClaimLevelInsight ADD ImpactPercentageText NVARCHAR(100) NULL;
+
+            -- Which import wrote the row, so "Delete last import" can take one upload back out. See
+            -- Database/LabMetricsDashboard/Alter_DenialClaimLevelInsight_ImportBatch.sql.
+            IF COL_LENGTH('dbo.DenialClaimLevelInsight', 'ImportBatchId') IS NULL
+                ALTER TABLE dbo.DenialClaimLevelInsight ADD ImportBatchId UNIQUEIDENTIFIER NULL;
+
+            IF OBJECT_ID('dbo.DenialClaimLevelInsightImport', 'U') IS NULL
+            BEGIN
+                CREATE TABLE dbo.DenialClaimLevelInsightImport
+                (
+                    Id          BIGINT IDENTITY(1,1) NOT NULL CONSTRAINT PK_DenialClaimLevelInsightImport PRIMARY KEY,
+                    BatchId     UNIQUEIDENTIFIER NOT NULL,
+                    Bucket      NVARCHAR(20)     NOT NULL,
+                    WeekStart   DATE             NOT NULL,
+                    Mode        NVARCHAR(20)     NOT NULL,
+                    FileName    NVARCHAR(260)    NULL,
+                    [RowCount]  INT              NOT NULL,
+                    ImportedBy  NVARCHAR(200)    NULL,
+                    ImportedOn  DATETIME2(3)     NOT NULL,
+                    UndoneBy    NVARCHAR(200)    NULL,
+                    UndoneOn    DATETIME2(3)     NULL
+                );
+
+                CREATE INDEX IX_DenialClaimLevelInsightImport_Bucket_ImportedOn
+                    ON dbo.DenialClaimLevelInsightImport (Bucket, ImportedOn DESC);
+            END
             """;
 
         await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 120 };

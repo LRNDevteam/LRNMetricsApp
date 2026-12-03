@@ -22,7 +22,7 @@ public sealed class RevenueAnalysisWriterTests
     private static readonly string[] ClaimColumns =
     [
         "ClaimID", "AccessionNumber", "DateofService", "ChargeEnteredDate", "FirstBilledDate", "CheckDate", "Panelname",
-        "Payer_Code", "PayerType", "PayerName", "ClinicName", "SalesRepname", "ReferringProvider", "PatientID", "ClaimStatus",
+        "Payer_Code", "PayerType", "PayerName", "PayerName_Raw", "ClinicName", "SalesRepname", "ReferringProvider", "PatientID", "ClaimStatus",
         "DenialCode", "ChargeAmount", "InsurancePayment", "PatientPayment", "TotalPayments", "TotalAdjustments",
         "InsuranceBalance", "PatientBalance"
     ];
@@ -30,20 +30,22 @@ public sealed class RevenueAnalysisWriterTests
     private static readonly string[] LineColumns =
     [
         "ClaimID", "DateofService", "PostingDate", "CPTCode", "Units", "Modifier", "Panelname", "ReferringProvider",
-        "ChargeAmount", "InsurancePayment", "PatientPayment", "TotalPayments", "TotalAdjustments", "InsuranceBalance", "PatientBalance"
+        "ChargeAmount", "InsurancePayment", "PatientPayment", "TotalPayments", "TotalAdjustments", "InsuranceBalance", "PatientBalance",
+        "PayStatus"
     ];
 
     private static object?[] Claim(string id, string dos, string status, string denial, decimal ch, decimal ip, decimal pp, decimal adj,
         decimal ib, decimal pb, string payerType = "Commercial", string payer = "Aetna", string clinic = "Clinic A") =>
     [
-        id, "ACC" + id, dos, dos, dos, "2026-03-01", "UTI Panel", "AET", payerType, payer, clinic, "Rep One", "Dr Smith", "P" + id,
+        id, "ACC" + id, dos, dos, dos, "2026-03-01", "UTI Panel", "AET", payerType, payer, payer + " RAW", clinic, "Rep One", "Dr Smith", "P" + id,
         status, denial, ch.ToString(), ip.ToString(), pp.ToString(), (ip + pp).ToString(), adj.ToString(), ib.ToString(), pb.ToString()
     ];
 
     private static object?[] Line(string id, string cpt, string mods, decimal ch, decimal tp, decimal adj, decimal ib) =>
     [
         id, "2026-01-15", "03/02/2026", cpt, "1", mods, "UTI Panel", "Dr Smith",
-        ch.ToString(), tp.ToString(), "0", tp.ToString(), adj.ToString(), ib.ToString(), "0"
+        ch.ToString(), tp.ToString(), "0", tp.ToString(), adj.ToString(), ib.ToString(), "0",
+        tp > 0 ? "Partially Paid" : adj > 0 ? "Adjusted" : "Denied"
     ];
 
     private static RevenueAnalysisDataset BuildDataset()
@@ -159,12 +161,21 @@ public sealed class RevenueAnalysisWriterTests
         Assert.Equal("16", Cat("dcode", 2));
         Assert.Equal("Claims Edits Related Issues", Cat("dcat", 2));
         Assert.Equal("Uncategorized denial code", Cat("dcat", 1));
-        Assert.Equal("Patient Only", Cat("bm", 4));
+        Assert.Equal("Self Pay", Cat("bm", 4));
+        Assert.Equal("Insurance", Cat("bm", 0));
+        Assert.Equal("Aetna RAW", Cat("payer", 0));                          // PayerName_Raw, not PayerName
+
+        int Flag(string field, int claim) => root.GetProperty(field)[claim].GetInt32();
+        Assert.Equal([1, 0, 0, 0, 0, 0], Enumerable.Range(0, 6).Select(i => Flag("fp", i)));   // only "Fully Paid"
+        Assert.Equal([0, 1, 1, 0, 0, 0], Enumerable.Range(0, 6).Select(i => Flag("den", i)));  // status + denial code
 
         using var lines = JsonDocument.Parse(Blob(html, "line-blob"));
         var ci = lines.RootElement.GetProperty("ci").EnumerateArray().Select(x => x.GetInt32()).ToArray();
         Assert.Equal(ci.OrderBy(x => x), ci);                               // grouped by claim
         Assert.Equal(Enumerable.Range(0, 6), ci.Distinct());                // every claim has a line (zero line added)
+        var ps = lines.RootElement.GetProperty("ps").GetProperty("d").EnumerateArray().Select(x => x.GetString()).ToArray();
+        Assert.Contains("Paid", ps);                                        // "Partially Paid" rolls up to Paid
+        Assert.Contains("Denied", ps);
 
         var b64 = Blob(html, "lineexport-blob");
         using var gz = new GZipStream(new MemoryStream(Convert.FromBase64String(b64)), CompressionMode.Decompress);

@@ -508,7 +508,10 @@ body{background:var(--mist);}
 #arcs-table tr.arcs-total td{background:#DDE4E7;font-weight:800;color:var(--ink);border-top:2px solid var(--border-2);}
 #arcs-table tr.arcs-total td.left{text-align:center;}
 #arcs-table .arcs-tog{display:inline-block;width:18px;color:var(--teal-dark);font-weight:700;}
-@media (max-width:640px){ .chart-box.cat-chart{height:760px;} }
+/* Horizontal bar charts sized by row count in JS (sizeHbar); this is only the pre-render height. */
+.chart-box.hbar-auto{height:400px;transition:height .15s ease;}
+.topn-toggle{align-self:flex-start;}
+.topn-toggle button{white-space:nowrap;}
 
 #pxc-table td.pxc-cell{cursor:pointer;border-radius:0;}
 #pxc-table td.pxc-cell:hover{outline:2px solid var(--ink);outline-offset:-2px;}
@@ -670,7 +673,7 @@ body{background:var(--mist);}
             <div class="dfp-field"><label>AR Category</label><select id="dimf-ar"></select></div>
             <div class="dfp-field"><label>Claim Status</label><select id="dimf-cs"></select></div>
             <div class="dfp-field"><label>Panel (primary — panel with the most charges on the claim)</label><select id="dimf-otype"></select></div>
-            <div class="dfp-field"><label>Billing Method</label><select id="dimf-bm"></select></div>
+            <div class="dfp-field"><label>Bill Type</label><select id="dimf-bm"></select></div>
           </div>
           <div class="dfp-actions" style="margin-top:14px;">
             <button class="dfp-btn ghost" id="dimf-reset">Clear Filters</button>
@@ -759,7 +762,7 @@ body{background:var(--mist);}
   <section class="page-section" id="sec-trends">
     <div class="callout teal">
       <svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.6"/><path d="M12 8v5M12 16h.01" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-      <div><b>Reading note:</b> the most recent months still have a higher share of claims awaiting payer response, so their paid rates and payments will keep climbing as those claims close out. Months ending less than 120 days before the data date are treated as provisional and left out of the averages. The fully-paid rate counts claims with a payment and an insurance balance of $0 or less against total claims; the adjudicated rate is measured against total claims.</div>
+      <div><b>Reading note:</b> the most recent months still have a higher share of claims awaiting payer response, so their paid rates and payments will keep climbing as those claims close out. Months ending less than 90 days before the data date are treated as provisional and left out of the averages. The fully-paid rate counts claims whose claim status is Fully Paid against total claims; the adjudicated rate is measured against total claims.</div>
     </div>
 
     <div class="kpi-grid" id="kpi-trends"></div>
@@ -884,7 +887,7 @@ body{background:var(--mist);}
             <th class="left" data-key="name">Payer Type</th>
             <th data-key="claims">Claims</th>
             <th data-key="billed">Billed</th>
-            <th data-key="paid">Payments</th>
+            <th data-key="ins_paid">Ins. Payments</th>
             <th data-key="fully_paid_pct">Fully Paid %</th>
             <th data-key="denied_pct">Denied %</th>
             <th data-key="insurance_balance">Insurance Balance</th>
@@ -915,7 +918,7 @@ body{background:var(--mist);}
             <th class="left" data-key="group">Payer Type</th>
             <th data-key="claims">Claims</th>
             <th data-key="billed">Billed</th>
-            <th data-key="paid">Payments</th>
+            <th data-key="ins_paid">Ins. Payments</th>
             <th data-key="fully_paid_pct">Fully Paid %</th>
             <th data-key="adjudicated_pct">Adjudicated %</th>
             <th data-key="denied_pct">Denied %</th>
@@ -936,7 +939,7 @@ body{background:var(--mist);}
 
     <div class="chip-toggle" id="service-view-toggle" style="margin-bottom:16px;width:fit-content;">
       <button data-view="otype" class="active">Panel Rollup</button>
-      <button data-view="combo">Panel × Billing Method Scorecards</button>
+      <button data-view="combo">Panel × Bill Type Scorecards</button>
     </div>
 
     <div id="otype-view">
@@ -951,7 +954,7 @@ body{background:var(--mist);}
         </div>
         <div class="panel">
           <div class="panel-head"><div class="panel-head-left">
-            <div class="eyebrow">Billing Method</div>
+            <div class="eyebrow">Bill Type</div>
             <h3>How claims are billed</h3>
             <div class="hint">Derived from each claim — whether insurance, the patient, or both carry the charge.</div>
           </div></div>
@@ -973,7 +976,7 @@ body{background:var(--mist);}
               <th data-key="lines">Lines</th>
               <th data-key="zero">$0 Claims</th>
               <th data-key="billed">Billed</th>
-              <th data-key="paid">Payments</th>
+              <th data-key="ins_paid">Ins. Payments</th>
               <th data-key="paid_pct">Paid %</th>
               <th data-key="denied_pct">Denied %</th>
               <th data-key="insurance_balance">Insurance Balance</th>
@@ -986,13 +989,13 @@ body{background:var(--mist);}
 
       <div class="panel">
         <div class="panel-head"><div class="panel-head-left">
-          <div class="eyebrow">Billing Method Detail</div>
-          <h3>Financial breakdown by billing method</h3>
+          <div class="eyebrow">Bill Type Detail</div>
+          <h3>Financial breakdown by bill type</h3>
         </div></div>
         <div class="table-wrap">
           <table class="data-table" id="bm-table">
             <thead><tr>
-              <th class="left">Billing Method</th><th>Claims</th><th>$0 Claims</th><th>Billed</th><th>Payments</th>
+              <th class="left">Bill Type</th><th>Claims</th><th>$0 Claims</th><th>Billed</th><th>Payments</th>
               <th>Ins. Payments</th><th>Patient Payments</th><th>Patient Balance</th><th>Insurance Balance</th><th class="left">View</th>
             </tr></thead>
             <tbody id="bm-tbody"></tbody>
@@ -1004,18 +1007,18 @@ body{background:var(--mist);}
     <div id="combo-view" style="display:none;">
       <div class="callout teal">
         <svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.6"/><path d="M12 8v5M12 16h.01" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-        <div><b>Each card is one panel billed one way</b>, built from the CPT line level: dollars are the lines of that panel, and claims are the claims that have those lines. An panel appears once for each billing method it uses — for example Procedures has separate cards for Insurance &amp; Patient, Insurance Only, Patient Only and No Bill / No Insurance. These scorecards split performance by what was ordered and how it was billed. Payments + Adjustments + Patient Balance + Insurance Balance always equals 100% of that card's billed charges — the bar shows the split. A high <b>Denied</b> badge means more billable claims carry a denial; a low <b>Adjudicated</b> badge means more claims are still awaiting a payer response.</div>
+        <div><b>Each card is one panel billed one way</b>, built from the CPT line level: dollars are the lines of that panel, and claims are the claims that have those lines. An panel appears once for each bill type it uses — for example Procedures has separate cards for Insurance &amp; Patient, Insurance Only, Patient Only and No Bill / No Insurance. These scorecards split performance by what was ordered and how it was billed. Payments + Adjustments + Patient Balance + Insurance Balance always equals 100% of that card's billed charges — the bar shows the split. A high <b>Denied</b> badge means more billable claims carry a denial; a low <b>Adjudicated</b> badge means more claims are still awaiting a payer response.</div>
       </div>
       <div class="panel">
         <div class="panel-head"><div class="panel-head-left">
           <div class="eyebrow">Scorecards</div>
-          <h3>Performance by panel and billing method</h3>
+          <h3>Performance by panel and bill type</h3>
           <div class="hint">Showing combinations with 5+ claims. Search or sort to explore.</div>
         </div></div>
         <div class="table-toolbar">
           <div class="search-box">
             <svg viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="1.8"/><path d="M20 20l-3.5-3.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-            <input type="text" id="combo-search" placeholder="Search panel or billing method…">
+            <input type="text" id="combo-search" placeholder="Search panel or bill type…">
           </div>
           <div class="chip-toggle" id="combo-sort-toggle">
             <button data-sort="billed" class="active">Charges</button>
@@ -1207,8 +1210,12 @@ body{background:var(--mist);}
         <div class="panel-head"><div class="panel-head-left">
           <div class="eyebrow">Denial Categorization</div>
           <h3>Denied claims by category</h3>
+          <div class="hint" id="dcat-topn-note"></div>
+        </div>
+        <div class="chip-toggle topn-toggle" id="dcat-topn" role="group" aria-label="Number of categories shown">
+          <button data-n="10" class="active">Top 10</button><button data-n="20">Top 20</button><button data-n="30">Top 30</button><button data-n="0">All</button>
         </div></div>
-        <div class="chart-box h-400 cat-chart"><canvas id="chart-denial-category"></canvas></div>
+        <div class="chart-box hbar-auto"><canvas id="chart-denial-category"></canvas></div>
       </div>
 
     <div class="grid-2">
@@ -1318,7 +1325,7 @@ body{background:var(--mist);}
           <table class="data-table" id="denial-payer-table">
             <thead><tr>
               <th class="left" data-key="name">Payer</th>
-              <th data-key="total_claims">Billable Claims</th>
+              <th data-key="total_claims">Claims</th>
               <th data-key="denied_claims">Denied</th>
               <th data-key="denial_rate">Denial Rate</th>
               <th data-key="denied_billed">Billed on Denied</th>
@@ -1342,7 +1349,7 @@ body{background:var(--mist);}
           <table class="data-table" id="denial-otype-table">
             <thead><tr>
               <th class="left" data-key="name">Primary Panel</th>
-              <th data-key="total_claims">Billable Claims</th>
+              <th data-key="total_claims">Claims</th>
               <th data-key="denied_claims">Denied</th>
               <th data-key="denial_rate">Denial Rate</th>
               <th data-key="denied_billed">Billed on Denied</th>
@@ -1513,9 +1520,13 @@ body{background:var(--mist);}
       <div class="panel-head"><div class="panel-head-left">
         <div class="eyebrow">Volume by Provider</div>
         <h3 id="prov-charges-title">Charges and payments by provider</h3>
-        <div class="hint">Providers with 20+ billable claims. Bars show charges, payments and the insurance balance still outstanding (net of credits, matching the rest of the dashboard). Hover for each as a % of the provider's charges.</div>
+        <div class="hint">Providers with 20+ billable claims, largest charges first. Bars show charges, payments and the insurance balance still outstanding (net of credits, matching the rest of the dashboard). Hover for each as a % of the provider's charges.</div>
+        <div class="hint" id="prov-topn-note"></div>
+      </div>
+      <div class="chip-toggle topn-toggle" id="prov-topn" role="group" aria-label="Number of providers shown">
+        <button data-n="10" class="active">Top 10</button><button data-n="20">Top 20</button><button data-n="30">Top 30</button><button data-n="0">All</button>
       </div></div>
-      <div class="chart-box h-400"><canvas id="chart-prov-charges"></canvas></div>
+      <div class="chart-box hbar-auto"><canvas id="chart-prov-charges"></canvas></div>
     </div>
 
     <div class="panel">
@@ -1655,7 +1666,7 @@ body{background:var(--mist);}
         <div class="sd-filter-field"><label>Referring Provider</label><select id="sd-f-rprov"></select></div>
         <div class="sd-filter-field"><label>Payer Type</label><select id="sd-f-igroup"></select></div>
         <div class="sd-filter-field"><label>Panel</label><select id="sd-f-otype"></select></div>
-        <div class="sd-filter-field"><label>Billing Method</label><select id="sd-f-bm"></select></div>
+        <div class="sd-filter-field"><label>Bill Type</label><select id="sd-f-bm"></select></div>
       </div>
       <div class="sd-toggle-row">
         <label class="sd-toggle"><input type="checkbox" id="sd-t-billable"> Charges &gt; $0</label>
@@ -2059,7 +2070,7 @@ let ASOF = 0, DOS_MIN = Infinity, DOS_MAX = -Infinity;
 for (let i=0;i<N;i++){
   const ar = g('ar',i);
   ZERO[i] = ar===AR.zero ? 1 : 0;
-  DEN[i] = (g('dcode',i)!=='' || ar===AR.den) ? 1 : 0;
+  DEN[i] = RAW.den ? RAW.den[i] : ((g('dcode',i)!=='' || ar===AR.den) ? 1 : 0);
   ['post','lfd','ppd'].forEach(c=>{ const v = RAW[c][i]; if (v!=null && v>ASOF && v<=GEN_DAY) ASOF = v; });   // ignore dates after the report was generated
   if (RAW.dos[i]<DOS_MIN) DOS_MIN = RAW.dos[i];
   if (RAW.dos[i]>DOS_MAX) DOS_MAX = RAW.dos[i];
@@ -2101,7 +2112,7 @@ function summarize(idx){
     if (pb!==0) s.pat_claims++;
     if (ZERO[i]) { s.zero++; continue; }
     s.billable++;
-    if (FIN.tp[i]>0 && ib<=0.005) s.fully_paid++;   // payment received and insurance balance ≤ $0
+    if (RAW.fp ? RAW.fp[i] : (FIN.tp[i]>0 && ib<=0.005)) s.fully_paid++;   // ClaimStatus = Fully Paid
     if (DEN[i]) { s.denied++; s.denied_billed += ch; const a_ = g('ar',i); if (a_===AR.den || a_===AR.ppo || a_===AR.padj) s.out_denied++; }
     switch (g('ar',i)){
       case AR.closed: s.closed++; break;
@@ -2121,11 +2132,11 @@ function summarize(idx){
   s.adjudicated = b - s.not_responded;
   s.fully_paid_pct = s.claims ? s.fully_paid/s.claims : 0;   // (payment > $0 and insurance balance ≤ $0) ÷ total claims
   s.partially_paid_pct = s.claims ? s.ppo/s.claims : 0;     // partially paid ÷ total claims
-  s.out_denied_pct = b ? s.out_denied/b : 0;                 // outstanding denials (Denied + denials on Partially Paid / Partially Adjusted) ÷ billable claims
+  s.out_denied_pct = s.claims ? s.out_denied/s.claims : 0;                 // outstanding denials (Denied + denials on Partially Paid / Partially Adjusted) ÷ billable claims
   s.closed_pct = b ? s.closed/b : 0;
   s.adjudicated_pct = s.claims ? s.adjudicated/s.claims : 0; // all AR categories except Non Responded AR and $0 Billed Charges ÷ total claims
   s.not_responded_pct = s.claims ? s.not_responded/s.claims : 0;
-  s.denied_pct = b ? s.denied/b : 0;
+  s.denied_pct = s.claims ? s.denied/s.claims : 0;
   s.collection_rate = s.billed ? s.paid/s.billed : 0;
   s.ncr = (s.billed - s.adjustments) > 0 ? s.paid/(s.billed - s.adjustments) : 0;
   s.avg_charge = b ? s.billed/b : 0;
@@ -2224,7 +2235,7 @@ function computeAll(idx, mode){
 }
 
 function computeDenial(idx, mode){
-  const billIdx = idx.filter(i=>!ZERO[i]);
+  const billIdx = idx;   // denial rates are over all claims
   const d = billIdx.filter(i=>DEN[i]);
   const n = d.length;
   const sum = (arr, col) => arr.reduce((s,i)=>s+FIN[col][i],0);
@@ -2291,7 +2302,7 @@ function computeDenial(idx, mode){
 ================================================================ */
 const GF = { mode:'dos', from:null, to:null, preset:'all', dims:{payer:'', igroup:'', prov:'', rprov:'', ar:'', cs:'', otype:'', bm:''} };
 const DIM_COL = {payer:'payer', igroup:'igroup', prov:'prov', rprov:'rprov', ar:'ar', cs:'cs', otype:'otype', bm:'bm'};
-const DIM_LABEL = {payer:'Payer', igroup:'Payer Type', prov:'Clinic', rprov:'Referring Provider', cs:'Claim Status', ar:'AR Category', otype:'Panel (primary)', bm:'Billing Method'};
+const DIM_LABEL = {payer:'Payer', igroup:'Payer Type', prov:'Clinic', rprov:'Referring Provider', cs:'Claim Status', ar:'AR Category', otype:'Panel (primary)', bm:'Bill Type'};
 let SCOPE = [];
 let DATA = null;
 
@@ -2322,7 +2333,7 @@ const PAGE_META = {
   overview:  {title:'Account Overview', desc:"Start here: how every billed dollar breaks down, and the account's headline numbers."},
   trends:    {title:'Trends', desc:"How billing, payments, and the four-component breakdown have moved month by month."},
   payer:     {title:'Payer Analysis', desc:"Performance broken out by insurance payer and payer type — payments, fully-paid rates, denial rates and outstanding balances."},
-  service:   {title:'Panel & Billing Method', desc:"Volume and payment performance by panel, and scored by how each panel is billed."},
+  service:   {title:'Panel & Bill Type', desc:"Volume and payment performance by panel, and scored by how each panel is billed."},
   claimstatus:{title:'Claim Status Analysis', desc:"Where claims sit in the AR workflow, what is still collectible, and how old the open insurance balance is."},
   denial:    {title:'Denial Analysis', desc:"A closer look at why claims are denied — broken down by denial code, category, payer, and panel."},
   cpt:       {title:'CPT Analysis', desc:"How __LRN_LAB_NAME__ bills and gets paid by CPT code — service mix, E/M levels, modifiers, write-offs and payer payment rates."},
@@ -2378,7 +2389,33 @@ function fitAxisLabel(val){
   const raw = this.chart.data.labels[val];
   const full = Array.isArray(raw) ? raw.join(' ') : String(raw==null?'':raw);
   const chars = Math.max(12, Math.min(48, Math.floor(this.chart.width * 0.42 / 6)));
-  return wrapLabel(full, chars);
+  // At most two lines, so a label never runs into the bar below it; the tooltip shows the full text.
+  const lines = [].concat(wrapLabel(full, chars));
+  return lines.length > 2 ? [lines[0], trunc(lines.slice(1).join(' '), chars)] : (lines.length > 1 ? lines : lines[0]);
+}
+
+/* Top N for long horizontal bar charts (Top 10 / 20 / 30 / All). The choice is kept per chart for
+   the session, so re-filtering the dashboard does not reset it. */
+const TOPN = {};
+function topN(id, def){
+  if (TOPN[id] === undefined) TOPN[id] = def;
+  const el = document.getElementById(id);
+  if (el) el.querySelectorAll('button').forEach(b=>b.classList.toggle('active', +b.dataset.n === TOPN[id]));
+  return TOPN[id];
+}
+function wireTopN(id, onChange){
+  wireToggle(id, ds=>{ TOPN[id] = +ds.n; onChange(); });
+}
+function takeTop(list, n){ return n > 0 ? list.slice(0, n) : list.slice(); }
+/* Height for a horizontal bar chart from its row count, so many rows spread out instead of
+   squeezing into a fixed box and overlapping. perRow ~32px fits a two-line label. */
+function sizeHbar(canvasId, rows, perRow, minH){
+  const box = document.getElementById(canvasId)?.parentElement;
+  if (box) box.style.height = Math.max(minH || 220, rows * perRow + 70) + 'px';
+}
+function topNNote(id, shown, total, noun){
+  const el = document.getElementById(id);
+  if (el) el.textContent = total > shown ? `Showing the top ${fmtInt(shown)} of ${fmtInt(total)} ${noun}.` : `All ${fmtInt(total)} ${noun}.`;
 }
 const hbarOpts = (fmt, tipFn, extra={}) => ({
   indexAxis:'y', responsive:true, maintainAspectRatio:false,
@@ -2455,8 +2492,8 @@ function buildOverview(){
     {l:'Payers Billed', v:fmtInt(o.unique_payers), s:`Across ${fmtInt(o.unique_groups)} payer types`},
     {l:'Panels', v:fmtInt(o.unique_otypes), s:'Distinct panels on claims'},
     {l:'Adjudicated Rate', v:fmtPct(o.adjudicated_pct), s:'All claims except Non Responded AR and $0 Billed Charges, ÷ total claims'},
-    {l:'Clinics', v:fmtInt(o.unique_provs), s:'Clinics with claims in this selection'},
-    {l:'Avg. Payment per Paid Claim', v: fmtMoneyFull(o.paid_claims?o.paid/o.paid_claims:0), s:`${fmtInt(o.paid_claims)} claims with a payment posted`},
+    {l:'Referring Providers', v:fmtInt(new Set(SCOPE.map(i=>g('rprov',i))).size), s:'Referring providers with claims in this selection'},
+    {l:'Avg. Payment per Paid Claim', v: fmtMoneyFull(o.adjudicated?o.ins_paid/o.adjudicated:0), s:`Insurance payments ÷ ${fmtInt(o.adjudicated)} adjudicated claims`},
     {l:'Service Window', v:`${monthSpan} months`, s:dmonth(o.dmin)+' → '+dmonth(o.dmax)+' (DOS month)'},
   ];
   document.getElementById('account-snapshot').innerHTML = snap.map(s=>`
@@ -2509,7 +2546,7 @@ function buildTrends(){
   if (!stats.length){ document.getElementById('kpi-trends').innerHTML=''; renderInsights('insights-trends',[{type:'teal',html:'No claims in this selection.'}]); return; }
   const first = stats[0], last = stats[stats.length-1];
   const peak = [...stats].sort((a,b)=>b.claims-a.claims)[0];
-  const matureCut = (()=>{ const d = new Date((ASOF-120)*DAY); return d.toISOString().slice(0,7); })();
+  const matureCut = (()=>{ const d = new Date((ASOF-90)*DAY); return d.toISOString().slice(0,7); })();
   const matureList = stats.filter(t=>t.month < matureCut);
   const mature = matureList.length >= 2 ? matureList : stats;
   const provisional = stats.length - (matureList.length>=2 ? matureList.length : stats.length);
@@ -2722,7 +2759,7 @@ function buildPayer(){
     onRender:(rows)=>{
       document.getElementById('group-tbody').innerHTML = rows.map(p=>`<tr>
         <td class="left">${esc(p.name)}</td>
-        <td class="num">${fmtInt(p.claims)}</td><td class="num">${fmtMoneyFull(p.billed)}</td><td class="num">${fmtMoneyFull(p.paid)}</td>
+        <td class="num">${fmtInt(p.claims)}</td><td class="num">${fmtMoneyFull(p.billed)}</td><td class="num">${fmtMoneyFull(p.ins_paid)}</td>
         <td>${pctBarCell(p.fully_paid_pct, p.fully_paid_pct>=avgFp?'var(--teal)':'var(--coral)')}</td>
         <td>${pctBarCell(p.denied_pct,'var(--coral)')}</td>
         <td class="num">${fmtMoneyFull(p.insurance_balance)}</td>
@@ -2738,7 +2775,7 @@ function buildPayer(){
       document.getElementById('payer-tbody').innerHTML = rows.map(p=>`<tr>
         <td class="left"><span class="rank-chip">${rank.get(p.payer)}</span>${esc(p.payer)}</td>
         <td class="left">${esc(p.group)}</td>
-        <td class="num">${fmtInt(p.claims)}</td><td class="num">${fmtMoneyFull(p.billed)}</td><td class="num">${fmtMoneyFull(p.paid)}</td>
+        <td class="num">${fmtInt(p.claims)}</td><td class="num">${fmtMoneyFull(p.billed)}</td><td class="num">${fmtMoneyFull(p.ins_paid)}</td>
         <td>${pctBarCell(p.fully_paid_pct, p.fully_paid_pct>=avgFp?'var(--teal)':'var(--coral)')}</td>
         <td>${pctBarCell(p.adjudicated_pct,'var(--amber)')}</td>
         <td>${pctBarCell(p.denied_pct,'var(--coral)')}</td>
@@ -2792,8 +2829,9 @@ function computeOtypeLines(idx){
   const finish = a => {
     a.claimSet = a.claims; const cl = [...a.claims], bill = cl.filter(i=>!ZERO[i]), den = bill.filter(i=>DEN[i]).length;
     a.claimList = cl; a.claimsN = cl.length; a.billable = bill.length; a.denied = den;
-    a.denied_pct = bill.length ? den/bill.length : 0; a.paid_pct = a.ch ? a.tp/a.ch : 0;
-    a.billed = a.ch; a.paid = a.tp; a.insurance_balance = a.ib; a.patient_balance = a.pb; a.adjustments = a.adj;
+    a.denied_pct = cl.length ? den/cl.length : 0;
+    a.paid_pct = RAW.fp ? (cl.length ? cl.filter(i=>RAW.fp[i]).length/cl.length : 0) : (a.ch ? a.tp/a.ch : 0);
+    a.billed = a.ch; a.paid = a.tp; a.ins_paid = a.ip; a.insurance_balance = a.ib; a.patient_balance = a.pb; a.adjustments = a.adj;
     return a;
   };
   const ots = [...byOt.values()].map(finish);
@@ -2822,8 +2860,8 @@ function buildService(){
   document.getElementById('kpi-service').innerHTML = [
     kpiCard({label:'Panels With Charges', value:fmtInt(charged.length), sub:`${fmtInt(ot.length - charged.length)} more appear only on $0 claims or with no charges`, icon:'claims', badge:'ink'}),
     kpiCard({label:`${esc(topOt.name)} Share`, value:fmtPct(topOt.billed/totCh), sub:`${fmtMoneyFull(topOt.billed)} of ${fmtMoneyFull(totCh)} billed · ${fmtPct(topOt.paid_pct)} paid`, icon:'pulse', badge:'teal', barPct:topOt.billed/totCh}),
-    kpiCard({label:'Billing Methods', value:fmtInt(bms.length), sub: insOnly?`Insurance Only: ${fmtPct(insOnly.claims/o.claims)} of claims`:'How claims are billed', icon:'building', badge:'ink'}),
-    kpiCard({label:'Scorecards', value:fmtInt(combos.length), sub:'Panel × billing method pairs with 5+ claims', icon:'user', badge:'amber'}),
+    kpiCard({label:'Bill Types', value:fmtInt(bms.length), sub: insOnly?`Insurance Only: ${fmtPct(insOnly.claims/o.claims)} of claims`:'How claims are billed', icon:'building', badge:'ink'}),
+    kpiCard({label:'Scorecards', value:fmtInt(combos.length), sub:'Panel × bill type pairs with 5+ claims', icon:'user', badge:'amber'}),
   ].join('');
 
   const top = charged;
@@ -2844,13 +2882,13 @@ function buildService(){
       plugins:{legend:{position:'right', labels:{boxWidth:8, font:{size:11}}}, tooltip:{callbacks:{label:c=>` ${c.label}: ${fmtInt(c.parsed)} claims · ${fmtMoneyFull(bms[c.dataIndex].billed)} billed`}}} }
   });
 
-  const avgPaid = totCh ? ot.reduce((s,x)=>s+x.paid,0)/totCh : 0;
+  const avgPaid = DATA.overview.fully_paid_pct;
   otypeCtrl = createListController({ data: ot, searchFields:['name'], pageSize:50, sortKey:'billed', sortDir:-1,
     onRender:(rows)=>{
       document.getElementById('otype-tbody').innerHTML = rows.map(c=>`<tr>
         <td class="left">${esc(c.name)}</td>
         <td class="num">${fmtInt(c.claimsN)}</td><td class="num">${fmtInt(c.lines)}</td><td class="num">${fmtInt(c.zero)}</td>
-        <td class="num">${fmtMoneyFull(c.billed)}</td><td class="num">${fmtMoneyFull(c.paid)}</td>
+        <td class="num">${fmtMoneyFull(c.billed)}</td><td class="num">${fmtMoneyFull(c.ip)}</td>
         <td>${c.billed>0 ? pctBarCell(c.paid_pct, c.paid_pct>=avgPaid?'var(--teal)':'var(--coral)') : '<span style="color:var(--slate-light)">—</span>'}</td>
         <td>${c.billable ? pctBarCell(c.denied_pct,'var(--coral)') : '<span style="color:var(--slate-light)">—</span>'}</td>
         <td class="num">${fmtMoneyFull(c.insurance_balance)}</td>
@@ -2933,7 +2971,7 @@ function buildService(){
   if (nb) ins.push({type:'amber', html:`<b>${fmtInt(nb.claims)} claims</b> are flagged <b>No Bill / No Insurance</b>, ${fmtInt(nb.zero)} of them at $0. The ${fmtInt(nb.claims-nb.zero)} with charges (${fmtMoneyFull(nb.billed)}) are worth reviewing for missed insurance or self-pay billing.`});
   const po = bms.find(b=>b.name==='Patient Only');
   const bmMax = [...bms].filter(b=>b.billed>0).sort((a,b)=>(b.patient_balance/b.billed)-(a.patient_balance/a.billed))[0];
-  if (po && po.billed && bmMax && bmMax.name===po.name) ins.push({type:'amber', html:`<b>Patient Only</b> billing carries ${fmtMoneyFull(po.patient_balance)} of patient balance on ${fmtMoneyFull(po.billed)} billed — ${fmtPct(po.patient_balance/po.billed)} still uncollected, the highest share of any billing method.`});
+  if (po && po.billed && bmMax && bmMax.name===po.name) ins.push({type:'amber', html:`<b>Patient Only</b> billing carries ${fmtMoneyFull(po.patient_balance)} of patient balance on ${fmtMoneyFull(po.billed)} billed — ${fmtPct(po.patient_balance/po.billed)} still uncollected, the highest share of any bill type.`});
   renderInsights('insights-service', ins);
 }
 
@@ -3193,6 +3231,16 @@ function renderPayerCategory(){
    DENIAL ANALYSIS PAGE
 ================================================================ */
 let denialCodeCtrl=null, denialPayerCtrl=null, denialOtypeCtrl=null;
+function renderDenialCategoryChart(){
+  const all = DATA.denial.by_category, cats = takeTop(all, topN('dcat-topn', 10));
+  topNNote('dcat-topn-note', cats.length, all.length, 'categories');
+  sizeHbar('chart-denial-category', cats.length, 32, 260);
+  safeNewChart(document.getElementById('chart-denial-category'), {
+    type:'bar',
+    data:{ labels: cats.map(c=>c.category), datasets:[{label:'Claims', data: cats.map(c=>c.claims), backgroundColor:COLORS.coral, borderRadius:5, maxBarThickness:18, categoryPercentage:0.8}] },
+    options: hbarOpts(v=>fmtInt(v), c=>` ${fmtInt(c.parsed.x)} claims (${cats[c.dataIndex].pct_of_denials.toFixed(1)}%) · ${fmtMoneyFull(cats[c.dataIndex].billed)} billed`)
+  });
+}
 function buildDenial(){
   const D = DATA.denial, o = D.overview;
   const topCat = D.by_category[0] || {category:'—', claims:0, pct_of_denials:0, billed:0};
@@ -3218,12 +3266,8 @@ function buildDenial(){
         x:{grid:{display:false}} } }
   });
 
-  const cats = D.by_category;
-  safeNewChart(document.getElementById('chart-denial-category'), {
-    type:'bar',
-    data:{ labels: cats.map(c=>wrapLabel(c.category,44)), datasets:[{label:'Claims', data: cats.map(c=>c.claims), backgroundColor:COLORS.coral, borderRadius:5, maxBarThickness:18}] },
-    options: hbarOpts(v=>fmtInt(v), c=>` ${fmtInt(c.parsed.x)} claims (${cats[c.dataIndex].pct_of_denials.toFixed(1)}%) · ${fmtMoneyFull(cats[c.dataIndex].billed)} billed`)
-  });
+  renderDenialCategoryChart();
+  wireTopN('dcat-topn', renderDenialCategoryChart);
 
   const bar = D.by_ar;
   safeNewChart(document.getElementById('chart-denial-ar'), {
@@ -3344,9 +3388,13 @@ function claimHasCpt(i, code){ for (let k=LOFF[i];k<LOFF[i+1];k++) if (LN.cpt.d[
 
 function computeCpt(idx){
   const usePost = GF.mode==='post' && (GF.from || GF.to);
-  const blank = () => ({lines:0, units:0, ch:0, tp:0, ip:0, adj:0, ib:0, pb:0, zero:0, zeroCh:0, codes:new Set()});
+  const blank = () => ({lines:0, units:0, ch:0, tp:0, ip:0, adj:0, ib:0, pb:0, zero:0, zeroCh:0, paidLines:0, codes:new Set()});
   const add = (a, k, code) => { a.lines++; a.units += LN.un[k]; a.ch += LN.ch[k]; a.tp += LN.tp[k]; a.ip += LN.ip[k]; a.adj += LN.adj[k]; a.ib += LN.ib[k]; a.pb += LN.pb[k];
-    if (LN.ch[k]>0 && LN.tp[k]<=0.005 && LN.ib[k]<=0.005){ a.zero++; a.zeroCh += LN.ch[k]; } if (code) a.codes.add(code); };
+    const ps = LN.ps ? LN.ps.d[LN.ps.i[k]] : '';
+    if (ps==='Paid') a.paidLines++;
+    if (LN.ps ? (LN.ch[k]>0 && LN.ip[k]<=0.005) : (LN.ch[k]>0 && LN.tp[k]<=0.005 && LN.ib[k]<=0.005)) a.zero++;
+    if (LN.ps ? (LN.ch[k]>0 && ps==='Adjusted') : (LN.ch[k]>0 && LN.tp[k]<=0.005 && LN.ib[k]<=0.005)) a.zeroCh += LN.ch[k];
+    if (code) a.codes.add(code); };
   const byC = new Map(), byCat = new Map(), byMod = new Map(), byDx = new Map(), px = new Map();
   const tot = blank(), noCpt = {lines:0, tp:0};
   for (const i of idx){
@@ -3368,7 +3416,7 @@ function computeCpt(idx){
       pc.units += LN.un[k]; pc.tp += LN.tp[k]; pc.ch += LN.ch[k];
     }
   }
-  const fin = a => { a.paid_pct = a.ch ? a.tp/a.ch : 0; a.per_unit = a.units ? a.tp/a.units : 0; a.zero_pct = a.lines ? a.zero/a.lines : 0; return a; };
+  const fin = a => { a.paid_pct = LN.ps ? (a.lines ? a.paidLines/a.lines : 0) : (a.ch ? a.tp/a.ch : 0); a.per_unit = a.units ? (LN.ps ? a.ip : a.tp)/a.units : 0; a.zero_pct = a.lines ? a.zero/a.lines : 0; return a; };
   const cpts = [...byC.values()].map(fin).sort((a,b)=>b.ch-a.ch);
   const cats = [...byCat.values()].map(fin).sort((a,b)=>CPT_CAT_ORDER.indexOf(a.name)-CPT_CAT_ORDER.indexOf(b.name));
   const mods = [...byMod.values()].map(fin).sort((a,b)=>b.lines-a.lines);
@@ -3585,7 +3633,7 @@ function computeProviders(idx){
     a.claimsN = cl.length; a.zero = zero.get(a.name)||0; a.claimsAll = a.claimsN + a.zero;
     a.billable = s.billable; a.denied = s.denied; a.denied_pct = s.denied_pct;
     a.fully_paid = s.fully_paid; a.fully_paid_pct = a.claimsAll ? s.fully_paid/a.claimsAll : 0;
-    a.billed = a.ch; a.paid = a.tp; a.insurance_balance = a.ib; a.patient_balance = a.pb;
+    a.billed = a.ch; a.paid = a.tp; a.ins_paid = a.ip; a.insurance_balance = a.ib; a.patient_balance = a.pb;
     a.paid_pct = a.ch ? a.tp/a.ch : 0; a.avg_claim = a.billable ? a.ch/a.billable : 0;
     a.nrN = a.nr.size; a.est = a.em.reduce((x,y)=>x+y,0);
     a.l3 = a.est ? a.em[2]/a.est : 0; a.l45 = a.est ? (a.em[3]+a.em[4])/a.est : 0;
@@ -3603,6 +3651,28 @@ function provCodes(name){
   if (PROV_DIM==='bill') SCOPE.forEach(i=>{ if (g('prov',i)===name) set.add(g('provc',i)); });
   else SCOPE.forEach(i=>{ if (g('rprov',i)===name && g('rprovc',i)) set.add(g('rprovc',i)); });
   return [...set].sort().join(', ');
+}
+
+/* The charges chart's providers (20+ billable claims, largest charges first) and its noun, kept so
+   the Top N toggle can redraw just this chart. */
+let PROV_CHART = { list: [], lbl: 'provider' };
+function renderProvChargesChart(){
+  const all = PROV_CHART.list, chartP = takeTop(all, topN('prov-topn', 10));
+  topNNote('prov-topn-note', chartP.length, all.length, `${PROV_CHART.lbl}s with 20+ billable claims`);
+  // Three bars per provider: give each row room so the groups never touch.
+  sizeHbar('chart-prov-charges', chartP.length, 46, 280);
+  safeNewChart(document.getElementById('chart-prov-charges'), { type:'bar',
+    data:{ labels: chartP.map(p=>p.name), datasets:[
+      {label:'Charges', data: chartP.map(p=>p.billed), backgroundColor:COLORS.teal, borderRadius:4, maxBarThickness:12, categoryPercentage:0.8, barPercentage:0.9},
+      {label:'Payments', data: chartP.map(p=>p.paid), backgroundColor:COLORS.amber, borderRadius:4, maxBarThickness:12, categoryPercentage:0.8, barPercentage:0.9},
+      {label:'Outstanding Insurance Balance', data: chartP.map(p=>p.insurance_balance), backgroundColor:COLORS.coral, borderRadius:4, maxBarThickness:12, categoryPercentage:0.8, barPercentage:0.9} ]},
+    options:(()=>{ const op = hbarOpts(v=>fmtDollar(v), c=>''); const maxC = Math.max(1, ...chartP.map(p=>p.billed)), minIb = Math.min(0, ...chartP.map(p=>p.insurance_balance));
+      if (minIb > -0.02*maxC) op.scales.x.min = 0;   // tiny net credit balances would otherwise stretch the axis below zero
+      op.plugins = {legend:{position:'top', align:'end'}, tooltip:{callbacks:{
+        title:it=>it.length ? chartP[it[0].dataIndex].name : '',
+        label:c=>{ const p = chartP[c.dataIndex], share = p.billed ? c.parsed.x/p.billed : 0; return ` ${c.dataset.label}: ${fmtMoneyFull(c.parsed.x)}${c.datasetIndex>0?` (${fmtPct(share)} of charges)`:''}`; }}}};
+      return op; })()
+  });
 }
 
 function buildProvider(){
@@ -3625,18 +3695,10 @@ function buildProvider(){
     kpiCard({label:'Highest Denial Rate', value: worstDen?esc(worstDen.name):'—', valueClass:'kpi-text', sub: worstDen?`${fmtPct(worstDen.denied_pct)} of ${fmtInt(worstDen.billable)} billable claims (${qMin}+ claims)`:'', icon:'alert', badge:'coral', sourceFilter: worstDen?Object.assign(viewSpec(worstDen),{denied:true}):null}),
   ].join('');
 
-  const chartP = active.filter(p=>p.billable>=20);
+  PROV_CHART = { list: active.filter(p=>p.billable>=20), lbl };
   document.getElementById('prov-charges-title').textContent = `Charges, payments and outstanding insurance balance by ${lbl}`;
-  safeNewChart(document.getElementById('chart-prov-charges'), { type:'bar',
-    data:{ labels: chartP.map(p=>p.name), datasets:[
-      {label:'Charges', data: chartP.map(p=>p.billed), backgroundColor:COLORS.teal, borderRadius:4, maxBarThickness:18},
-      {label:'Payments', data: chartP.map(p=>p.paid), backgroundColor:COLORS.amber, borderRadius:4, maxBarThickness:18},
-      {label:'Outstanding Insurance Balance', data: chartP.map(p=>p.insurance_balance), backgroundColor:COLORS.coral, borderRadius:4, maxBarThickness:18} ]},
-    options:(()=>{ const op = hbarOpts(v=>fmtDollar(v), c=>''); const maxC = Math.max(1, ...chartP.map(p=>p.billed)), minIb = Math.min(0, ...chartP.map(p=>p.insurance_balance));
-      if (minIb > -0.02*maxC) op.scales.x.min = 0;   // tiny net credit balances would otherwise stretch the axis below zero
-      op.plugins = {legend:{position:'top', align:'end'}, tooltip:{callbacks:{label:c=>{ const p = chartP[c.dataIndex], share = p.billed ? c.parsed.x/p.billed : 0; return ` ${c.dataset.label}: ${fmtMoneyFull(c.parsed.x)}${c.datasetIndex>0?` (${fmtPct(share)} of charges)`:''}`; }}}};
-      return op; })()
-  });
+  renderProvChargesChart();
+  wireTopN('prov-topn', renderProvChargesChart);
 
   const avgFp = o.fully_paid_pct, avgDen = o.denied_pct;
   document.getElementById('prov-dir-title').textContent = `Financial and AR performance by ${lbl}`;
@@ -3822,7 +3884,7 @@ const SD_COLS = [
   {k:'icode', h:'Payer Code', v:i=>g('icode',i), t:'s'},
   {k:'igroup', h:'Payer Type', v:i=>g('igroup',i), t:'s'},
   {k:'payer', h:'Payer Name', v:i=>g('payer',i), t:'s'},
-  {k:'bm', h:'Billing Method', v:i=>g('bm',i), t:'s'},
+  {k:'bm', h:'Bill Type', v:i=>g('bm',i), t:'s'},
   {k:'pid', h:'Patient ID', v:i=>RAW.pid[i], t:'s'},
   {k:'provc', h:'Sales Rep', v:i=>g('provc',i), t:'s'},
   {k:'prov', h:'Clinic Name', v:i=>g('prov',i), t:'s'},
@@ -3847,7 +3909,7 @@ const SD_EMPTY = () => ({ ar:'', cs:'', dcat:'', dcode:'', payer:'', prov:'', rp
 const SD = { filters: SD_EMPTY(), term:'', sortKey:'ch', sortDir:-1, page:1, pageSize:50 };
 const SD_SELECTS = {ar:'sd-f-ar', cs:'sd-f-cs', dcat:'sd-f-dcat', dcode:'sd-f-dcode', payer:'sd-f-payer', prov:'sd-f-prov', rprov:'sd-f-rprov', igroup:'sd-f-igroup', otype:'sd-f-otype', bm:'sd-f-bm'};
 const SD_TOGGLES = {billable:'sd-t-billable', denied:'sd-t-denied', minAdj:'sd-t-adj', minPaid:'sd-t-paid', minPatBal:'sd-t-patbal', minInsBal:'sd-t-insbal'};
-const SD_LABELS = {ar:'AR Category', cs:'Claim Status', dcat:'Denial Category', dcode:'Denial Code', payer:'Payer', prov:'Clinic', rprov:'Referring Provider (primary)', igroup:'Payer Type', otype:'Panel (primary)', bm:'Billing Method',
+const SD_LABELS = {ar:'AR Category', cs:'Claim Status', dcat:'Denial Category', dcode:'Denial Code', payer:'Payer', prov:'Clinic', rprov:'Referring Provider (primary)', igroup:'Payer Type', otype:'Panel (primary)', bm:'Bill Type',
   billable:'Charges > $0', denied:'Has a denial', minAdj:'Adjustments > $0', minPaid:'Payments > $0', minPatBal:'Patient Balance ≠ $0', minInsBal:'Insurance Balance ≠ $0', credit:'Insurance credit < $0', fullyPaid:'Fully paid (payment > $0, insurance balance ≤ $0)', openBal:'Insurance balance > $0', cpt:'Includes CPT', lot:'Has panel lines', lrp:'Has lines referred by', np:'New-patient visit'};
 
 function sdBuildOptions(){
@@ -4047,7 +4109,7 @@ async function sdExportLines(){
     const rows = sdFiltered();
     const usePost = GF.mode==='post' && (GF.from || GF.to);
     const xv = (f,k) => X[f].d[X[f].i[k]];
-    const head = ['Claim ID','Entered Date','Panel','DOS Month','First Billed Date','Last Billed Date','Payer Code','Payer Type','Payer Name','Patient ID','Billing Method',
+    const head = ['Claim ID','Entered Date','Panel','DOS Month','First Billed Date','Last Billed Date','Payer Code','Payer Type','Payer Name','Patient ID','Bill Type',
       'Sales Rep','Clinic','Referring Provider Code','Referring Provider','CPT Code','Description','Units','Modifier 1','Modifier 2','Charges','Total Payments','Insurance Payment','Pt Payment',
       'Total Adjustments','Patient Balance','Insurance Balance','Total Balance','Post Date','AR Category','Claim Status'];
     const out = [head.join(',')]; let n = 0;

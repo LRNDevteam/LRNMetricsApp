@@ -56,6 +56,77 @@ def rep_re(text, pattern, new, count=1, where='', flags=re.S):
     return out
 
 
+def rep_between(text, start_marker, end_marker, old, new, where):
+    """Replace `old` once, only inside the first start_marker ... end_marker span."""
+    s = text.index(start_marker)
+    e = text.index(end_marker, s)
+    return text[:s] + rep(text[s:e], old, new, where=where) + text[e:]
+
+
+def apply_reporting_team_logic(markup, app):
+    """
+    The Reporting Team's measure definitions (docs/dashboard/ReportingTeam_Dashboard_logics_v1.1.xlsx).
+    They are driven by the LIS ClaimStatus rather than by balances; the per-claim flags they need are
+    written by RevenueAnalysisHtmlWriter.cs:
+        RAW.fp  - 1 when ClaimStatus = Fully Paid
+        RAW.den - 1 when ClaimStatus is Fully Denied / Partially Denied / Partially Paid AND a denial code is present
+        LN.ps   - line Pay Status (Paid / Adjusted / Denied / ...)
+    Each patch falls back to the original logic when the flag is absent.
+    """
+    w = 'app (workbook logic)'
+    # Denied = status Fully Denied / Partially Denied / Partially Paid AND a denial code.
+    app = rep(app, "DEN[i] = (g('dcode',i)!=='' || ar===AR.den) ? 1 : 0;",
+              "DEN[i] = RAW.den ? RAW.den[i] : ((g('dcode',i)!=='' || ar===AR.den) ? 1 : 0);", where=w)
+    # Fully Paid = ClaimStatus Fully Paid ÷ all claims.
+    app = rep(app, "if (FIN.tp[i]>0 && ib<=0.005) s.fully_paid++;   // payment received and insurance balance ≤ $0",
+              "if (RAW.fp ? RAW.fp[i] : (FIN.tp[i]>0 && ib<=0.005)) s.fully_paid++;   // ClaimStatus = Fully Paid", where=w)
+    # Denied % and outstanding denied % are over all claims, not billable claims.
+    app = rep(app, 's.out_denied_pct = b ? s.out_denied/b : 0;', 's.out_denied_pct = s.claims ? s.out_denied/s.claims : 0;', where=w)
+    app = rep(app, 's.denied_pct = b ? s.denied/b : 0;', 's.denied_pct = s.claims ? s.denied/s.claims : 0;', where=w)
+    app = rep(app, 'const billIdx = idx.filter(i=>!ZERO[i]);\n  const d = billIdx.filter(i=>DEN[i]);',
+              'const billIdx = idx;   // denial rates are over all claims\n  const d = billIdx.filter(i=>DEN[i]);', where=w)
+    markup = rep(markup, '<th data-key="total_claims">Billable Claims</th>', '<th data-key="total_claims">Claims</th>', count=2, where='markup')
+    # Avg payment per paid claim = insurance payments ÷ adjudicated claims (status not No Response / $0).
+    app = rep(app, "{l:'Avg. Payment per Paid Claim', v: fmtMoneyFull(o.paid_claims?o.paid/o.paid_claims:0), s:`${fmtInt(o.paid_claims)} claims with a payment posted`}",
+              "{l:'Avg. Payment per Paid Claim', v: fmtMoneyFull(o.adjudicated?o.ins_paid/o.adjudicated:0), s:`Insurance payments ÷ ${fmtInt(o.adjudicated)} adjudicated claims`}", where=w)
+    # Account snapshot: count of referring providers.
+    app = rep(app, "{l:'Clinics', v:fmtInt(o.unique_provs), s:'Clinics with claims in this selection'}",
+              "{l:'Referring Providers', v:fmtInt(new Set(SCOPE.map(i=>g('rprov',i))).size), s:'Referring providers with claims in this selection'}", where=w)
+    # Trend averages leave out the last 90 days (not 120).
+    app = rep(app, 'new Date((ASOF-120)*DAY)', 'new Date((ASOF-90)*DAY)', where=w)
+    markup = rep(markup, 'Months ending less than 120 days before the data date', 'Months ending less than 90 days before the data date', where='markup')
+    markup = rep(markup, 'The fully-paid rate counts claims with a payment and an insurance balance of $0 or less against total claims;',
+                 'The fully-paid rate counts claims whose claim status is Fully Paid against total claims;', where='markup')
+    # Payer and payer-type tables: Payments = insurance payments.
+    for tbl in ('id="group-table"', 'id="payer-table"'):
+        markup = rep_between(markup, tbl, '</table>', '<th data-key="paid">Payments</th>', '<th data-key="ins_paid">Ins. Payments</th>', where='markup ' + tbl)
+    app = rep(app, '<td class="num">${fmtInt(p.claims)}</td><td class="num">${fmtMoneyFull(p.billed)}</td><td class="num">${fmtMoneyFull(p.paid)}</td>',
+              '<td class="num">${fmtInt(p.claims)}</td><td class="num">${fmtMoneyFull(p.billed)}</td><td class="num">${fmtMoneyFull(p.ins_paid)}</td>', count=2, where=w)
+    # Panel table: Payments = insurance payments; Paid % = Fully Paid claims ÷ claims; Denied % over all claims.
+    app = rep(app, 'a.denied_pct = bill.length ? den/bill.length : 0; a.paid_pct = a.ch ? a.tp/a.ch : 0;',
+              'a.denied_pct = cl.length ? den/cl.length : 0;\n'
+              '    a.paid_pct = RAW.fp ? (cl.length ? cl.filter(i=>RAW.fp[i]).length/cl.length : 0) : (a.ch ? a.tp/a.ch : 0);', where=w)
+    markup = rep_between(markup, 'id="otype-table"', '</table>', '<th data-key="paid">Payments</th>', '<th data-key="ins_paid">Ins. Payments</th>', where='markup otype')
+    app = rep(app, '<td class="num">${fmtMoneyFull(c.billed)}</td><td class="num">${fmtMoneyFull(c.paid)}</td>',
+              '<td class="num">${fmtMoneyFull(c.billed)}</td><td class="num">${fmtMoneyFull(c.ip)}</td>', where=w)
+    app = rep(app, 'a.billed = a.ch; a.paid = a.tp; a.insurance_balance = a.ib;',
+              'a.billed = a.ch; a.paid = a.tp; a.ins_paid = a.ip; a.insurance_balance = a.ib;', count=2, where=w)
+    app = rep_re(app, r'const avgPaid = totCh \? [^;]*;', 'const avgPaid = DATA.overview.fully_paid_pct;', where=w)
+    # CPT lines: Paid % = lines with Pay Status Paid ÷ lines; zero-paid line = insurance payment ≤ $0;
+    # written-off charges = Pay Status Adjusted; avg paid / unit = insurance payment ÷ units.
+    app = rep(app, 'const blank = () => ({lines:0, units:0, ch:0, tp:0, ip:0, adj:0, ib:0, pb:0, zero:0, zeroCh:0, codes:new Set()});',
+              'const blank = () => ({lines:0, units:0, ch:0, tp:0, ip:0, adj:0, ib:0, pb:0, zero:0, zeroCh:0, paidLines:0, codes:new Set()});', where=w)
+    app = rep(app, 'if (LN.ch[k]>0 && LN.tp[k]<=0.005 && LN.ib[k]<=0.005){ a.zero++; a.zeroCh += LN.ch[k]; } if (code) a.codes.add(code); };',
+              "const ps = LN.ps ? LN.ps.d[LN.ps.i[k]] : '';\n"
+              "    if (ps==='Paid') a.paidLines++;\n"
+              "    if (LN.ps ? (LN.ch[k]>0 && LN.ip[k]<=0.005) : (LN.ch[k]>0 && LN.tp[k]<=0.005 && LN.ib[k]<=0.005)) a.zero++;\n"
+              "    if (LN.ps ? (LN.ch[k]>0 && ps==='Adjusted') : (LN.ch[k]>0 && LN.tp[k]<=0.005 && LN.ib[k]<=0.005)) a.zeroCh += LN.ch[k];\n"
+              "    if (code) a.codes.add(code); };", where=w)
+    app = rep(app, 'const fin = a => { a.paid_pct = a.ch ? a.tp/a.ch : 0; a.per_unit = a.units ? a.tp/a.units : 0;',
+              'const fin = a => { a.paid_pct = LN.ps ? (a.lines ? a.paidLines/a.lines : 0) : (a.ch ? a.tp/a.ch : 0); a.per_unit = a.units ? (LN.ps ? a.ip : a.tp)/a.units : 0;', where=w)
+    return markup, app
+
+
 def main():
     if len(sys.argv) < 2:
         fail('usage: build_template.py <client.html> [<output.html>]')
@@ -233,6 +304,8 @@ def main():
             ('Rendering provider', 'Referring provider'),
             ('Billing vs Rendering', 'Clinic vs Referring Provider'),
             ('rendered by', 'referred by'),
+            # Reporting Team logic v1.1: Billing Method is the claim's Bill Type (Insurance, Self Pay, Client Bill).
+            ('Billing Method', 'Bill Type'), ('billing method', 'bill type'), ('Billing method', 'Bill type'),
         ]
         for a, b in pairs:
             t = t.replace(a, b)
@@ -240,6 +313,7 @@ def main():
 
     markup = relabel(markup, 'markup')
     app = relabel(app, 'app')
+    markup, app = apply_reporting_team_logic(markup, app)
     for word in ('Dekalb', 'Medicat', 'Superior Billing'):
         if word in markup or word in app or word in head:
             fail(f'{word!r} still present after conversion')
