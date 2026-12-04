@@ -376,42 +376,6 @@
     margin-left: auto;
 }
 
-/* ── Dark theme ───────────────────────────────────────────────────────── */
-@media (prefers-color-scheme: dark) {
-    .dcr-page:not([data-theme="light"]) {
-        --ins-border: #33404f;
-        --ins-border-soft: #2a3644;
-        --ins-row-alt: #1b2531;
-        --ins-row-hover: #22303f;
-        --ins-text: #dfe7ef;
-        --ins-muted: #92a3b3;
-        --ins-surface: #16202b;
-    }
-
-    .dcr-page .insight-table td.cell-impact { background: #2a2416 !important; }
-    .dcr-page .insight-table td.cell-closed { background: #16291d !important; }
-
-    .dcr-page .insight-table > tfoot > tr > th { background: #1d2935; }
-    .dcr-page .insight-table tr.is-editing > td { background: #1a2b40 !important; }
-
-    .dcr-page .rich-editor,
-    .dcr-page .insight-table input[type="text"],
-    .dcr-page .insight-table input[type="date"],
-    .dcr-page .insight-table select,
-    .dcr-page .insight-table textarea {
-        background: #1b2531;
-        color: var(--ins-text);
-    }
-
-    /* The category fills stay as the workbook has them — they are how the sheet
-       is read, and a muted dark variant would lose the match. Text is forced
-       dark so it still sits legibly on those light fills. */
-    .dcr-page .insight-table td.cat-appeal-mr,
-    .dcr-page .insight-table td.cat-appeal,
-    .dcr-page .insight-table td.cat-review,
-    .dcr-page .insight-table td.cat-rebill { color: #1f2d3d; }
-}
-
 /* ============================================================================
    Monthly / Weekly pivot - total columns banded as Production Summary
 
@@ -917,10 +881,6 @@ body.fs-open { overflow: hidden; }
     .dcr-page .claims-scroll { max-height: 60vh; }
     .dcr-page .insight-legend .legend-hint { margin-left: 0; width: 100%; }
     .dcr-page .week-meta { display: block; margin-left: 0; }
-}
-
-@media (prefers-color-scheme: dark) {
-    .dcr-page:not([data-theme="light"]) .insight-table tr.week-divider > td { background: #1d2935 !important; }
 }
 
 /* ── Denial Insight: sortable headers & page-size selector ────────────── */

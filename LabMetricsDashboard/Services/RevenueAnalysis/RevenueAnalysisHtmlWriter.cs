@@ -133,7 +133,7 @@ internal static class RevenueAnalysisHtmlWriter
     private sealed class Derived
     {
         public required string[] Ar, Cs, Bm, DCode, DDesc, DCat, AgeCat, Panel, PayerType, Payer, Clinic, Referring;
-        public required int[] Aging, FullyPaid, Denied;
+        public required int[] Aging, FullyPaid, Denied, FullyOrPartiallyDenied;
         public required int?[] PaidDate;
     }
 
@@ -145,7 +145,7 @@ internal static class RevenueAnalysisHtmlWriter
             Ar = new string[n], Cs = new string[n], Bm = new string[n], DCode = new string[n], DDesc = new string[n],
             DCat = new string[n], AgeCat = new string[n], Panel = new string[n], PayerType = new string[n],
             Payer = new string[n], Clinic = new string[n], Referring = new string[n], Aging = new int[n], PaidDate = new int?[n],
-            FullyPaid = new int[n], Denied = new int[n]
+            FullyPaid = new int[n], Denied = new int[n], FullyOrPartiallyDenied = new int[n]
         };
 
         for (int i = 0; i < n; i++)
@@ -185,6 +185,7 @@ internal static class RevenueAnalysisHtmlWriter
             d.Bm[i] = BillingMethod(c);
             d.FullyPaid[i] = IsFullyPaid(c) ? 1 : 0;
             d.Denied[i] = IsDenied(c, code.Length > 0) ? 1 : 0;
+            d.FullyOrPartiallyDenied[i] = IsFullyOrPartiallyDenied(c, d.Ar[i]) ? 1 : 0;
 
             var aging = c.Dos is { } dos ? Math.Max(0, genDay - dos) : 0;
             d.Aging[i] = aging;
@@ -197,7 +198,7 @@ internal static class RevenueAnalysisHtmlWriter
     private static string Or(string value, string fallback) => value.Length > 0 ? value : fallback;
 
     // ---------------------------------------------------------------------------------------------
-    // Reporting Team logic v1.1 (docs/dashboard/ReportingTeam_Dashboard_logics_v1.1.xlsx): the
+    // Reporting Team logic v1.11 (docs/dashboard/ReportingTeam_Dashboard_logics_v1.11.xlsx): the
     // measures are driven by the LIS ClaimStatus, not by balances. The claim journey maps
     //   Fully Paid / Fully Adjusted -> Closed Claims       Partially Paid -> Partially Paid & Outstanding
     //   Patient Balance / Responsibility -> Patient AR     Fully Denied -> Denied
@@ -278,6 +279,13 @@ internal static class RevenueAnalysisHtmlWriter
         return Has(s, "denied", "denial", "rejected", "partially paid", "partial paid");
     }
 
+    /// <summary>
+    /// Numerator of the monthly denial rate: ClaimStatus Fully Denied or Partially Denied, whether or
+    /// not a denial code is on file. Partially Denied shares its AR category with Partially Paid.
+    /// </summary>
+    internal static bool IsFullyOrPartiallyDenied(RaClaim c, string ar) =>
+        ar == ArDenied || (ar == ArPartiallyPaid && Has(Status(c), "partially denied", "partial denied"));
+
     /// <summary>The claim's Bill Type: Insurance, Self Pay or Client Bill.</summary>
     internal static string BillingMethod(RaClaim c)
     {
@@ -338,6 +346,7 @@ internal static class RevenueAnalysisHtmlWriter
         WriteDict(w, "cs", d.Cs);
         WriteFlags(w, "fp", d.FullyPaid);
         WriteFlags(w, "den", d.Denied);
+        WriteFlags(w, "fpd", d.FullyOrPartiallyDenied);
         w.WriteEndObject();
     }
 
@@ -354,7 +363,7 @@ internal static class RevenueAnalysisHtmlWriter
         WriteDict(w, "mods", lines.Select(l => l.Mods).ToArray());
         WriteDict(w, "ot", lines.Select(l => l.Panel).ToArray());
         WriteDict(w, "rp", lines.Select(l => l.Referring).ToArray());
-        // Only when the lab has a Pay Status: the page falls back to dollar-based CPT measures without it.
+        // Only when the lab has a Pay Status: the page reads paid / adjusted from the line's dollars without it.
         if (lines.Any(l => l.PayStatus.Length > 0))
             WriteDict(w, "ps", lines.Select(l => l.PayStatus).ToArray());
         w.WriteEndObject();

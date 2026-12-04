@@ -32,11 +32,15 @@ public sealed record RevenueAnalysisRequest
 
     public required string RequestedBy { get; init; }
 
-    /// <summary>Same lab + source + DOS window + day = same dashboard, so it can be reused.</summary>
+    /// <summary>
+    /// Same lab + source + DOS window + day = same dashboard, so it can be reused. The build id is part
+    /// of it: a page holds its own logic, so one generated before a deployment must not be served after it.
+    /// </summary>
     public string CacheKey =>
         string.Join('|', LabKey.ToUpperInvariant(), Source, SnapshotRunId?.ToString() ?? "-",
             DosFrom?.ToString("yyyy-MM-dd") ?? "-", DosTo?.ToString("yyyy-MM-dd") ?? "-",
-            DateTime.Today.ToString("yyyy-MM-dd"));
+            DateTime.Today.ToString("yyyy-MM-dd"),
+            typeof(RevenueAnalysisRequest).Module.ModuleVersionId.ToString("N"));
 }
 
 /// <summary>A generated dashboard on disk (persisted next to the file as {token}.json).</summary>

@@ -14,10 +14,12 @@ namespace LRN.ReportsApi.Controllers;
 public sealed class PayerMasterWorkflowController : ControllerBase
 {
     private readonly IPayerMasterWorkflowService _workflow;
+    private readonly IMenuRepository _menus;
 
-    public PayerMasterWorkflowController(IPayerMasterWorkflowService workflow)
+    public PayerMasterWorkflowController(IPayerMasterWorkflowService workflow, IMenuRepository menus)
     {
         _workflow = workflow;
+        _menus = menus;
     }
 
     private IReadOnlyCollection<string> ApproverMasters()
@@ -74,7 +76,15 @@ public sealed class PayerMasterWorkflowController : ControllerBase
     [HttpGet("audit")]
     public async Task<ActionResult<PagedResult<PayerMasterAuditEntryDto>>> Audit([FromQuery] PayerMasterAuditQuery query, CancellationToken ct)
     {
-        if (!HasAnyMasterAccess) return Denied();
+        query.AllowedLabIds = PayerMasterRoles.LabScope(User);
+        if (!HasAnyMasterAccess)
+        {
+            // A role mapped to the page in Role Menu Mapping (e.g. Lab Admin): its own labs' Lab Insurance
+            // Master entries. The Payer Policy master belongs to no lab, so it is not shown.
+            if (!await _menus.IsMasterValuesPageMappedAsync(PayerMasterRoles.RoleNames(User), "AuditTrail", ct)) return Denied();
+            query.Master = "Lab";
+            return Ok(await _workflow.GetAuditAsync(query, ct));
+        }
         // Restrict to masters the caller can view (audit is view-only for all roles with access, incl. ETL).
         if (string.IsNullOrWhiteSpace(query.Master))
         {

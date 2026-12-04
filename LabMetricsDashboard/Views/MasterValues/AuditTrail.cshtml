@@ -1,6 +1,8 @@
 @model LabMetricsDashboard.Models.MasterValuesPageViewModel
 @{
     ViewData["Title"] = "Payer Master Audit Trail";
+    // A role mapped to the page (Lab Admin): the Reports API returns its own labs' Lab Insurance Master entries only.
+    var ownLabsOnly = ViewData["OwnLabsOnly"] is true;
 }
 
 <style>
@@ -38,12 +40,12 @@
 <div class="mv-shell">
     <div class="mv-title">
         <h2>Payer Master Audit Trail</h2>
-        <small>Field-level before/after history for every add, edit, map, deactivate, approve, and reject action across both masters. View-only.</small>
+        <small>Field-level before/after history for every add, edit, map, deactivate, approve, and reject action across @(ownLabsOnly ? "your labs' Lab Insurance Master records" : "both masters"). View-only.</small>
     </div>
 
     <div class="mv-card mv-filter">
         <form id="filterForm" class="row g-3 align-items-end">
-            <div class="col-lg-3 col-md-6"><label class="form-label">Master</label><select class="form-select" name="master"><option value="">All Masters</option><option value="Policy">Payer Policy Insurance Master</option><option value="Lab">Lab Insurance Master</option></select></div>
+            <div class="col-lg-3 col-md-6"><label class="form-label">Master</label><select class="form-select" name="master">@if (!ownLabsOnly) {<option value="">All Masters</option><option value="Policy">Payer Policy Insurance Master</option>}<option value="Lab">Lab Insurance Master</option></select></div>
             <div class="col-lg-2 col-md-6"><label class="form-label">Action</label><select class="form-select" name="actionType"><option value="">All Actions</option><option>Add</option><option>Edit</option><option>Map</option><option>Deactivate</option><option>Reject</option></select></div>
             <div class="col-lg-4 col-md-6"><label class="form-label">Search</label><input class="form-control" name="search" placeholder="Payer, user, or field..." /></div>
             <div class="col-lg-3 col-md-6 d-flex gap-2 justify-content-end">

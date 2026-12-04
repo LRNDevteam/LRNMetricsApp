@@ -185,6 +185,21 @@ public sealed class RevenueAnalysisWriterTests
         Assert.Equal(ci.Length, export.RootElement.GetProperty("ci").GetArrayLength());
     }
 
+    [Theory]
+    [InlineData("Fully Denied", true)]
+    [InlineData("Partially Denied", true)]
+    [InlineData("Partially Paid", false)]        // a denial, but not in the monthly denial rate
+    [InlineData("Partially Adjusted", false)]
+    [InlineData("Fully Paid", false)]
+    public void Monthly_denial_rate_counts_fully_and_partially_denied_only(string status, bool expected)
+    {
+        var data = new RevenueAnalysisDataset(new DateOnly(2025, 1, 1), new DateOnly(2026, 12, 31), 10);
+        data.BeginClaims(ClaimColumns);
+        data.AddClaim(Claim("C1", "2026-01-15", status, "CO-45", 100, 0, 0, 0, 100, 0));
+        var c = data.Claims[0];
+        Assert.Equal(expected, RevenueAnalysisHtmlWriter.IsFullyOrPartiallyDenied(c, RevenueAnalysisHtmlWriter.ArCategory(c, true)));
+    }
+
     [Fact]
     public async Task Values_cannot_break_out_of_the_script_blocks()
     {

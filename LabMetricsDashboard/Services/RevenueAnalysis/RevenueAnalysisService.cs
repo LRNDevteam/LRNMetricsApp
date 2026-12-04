@@ -23,6 +23,9 @@ public interface IRevenueAnalysisService
 
     /// <summary>The lab's dashboards still on disk, newest first.</summary>
     IReadOnlyList<RevenueAnalysisMeta> ListForLab(string labKey);
+
+    /// <summary>Removes a built dashboard. False when its files could not be removed.</summary>
+    bool Delete(string token);
 }
 
 /// <summary>
@@ -445,6 +448,17 @@ public sealed class RevenueAnalysisService : IRevenueAnalysisService
             .OrderByDescending(m => m.GeneratedOnUtc)
             .Take(10)
             .ToList();
+    }
+
+    public bool Delete(string token)
+    {
+        if (!IsToken(token)) return false;
+        // The metadata goes first: without it the dashboard is neither listed, opened nor reused, even
+        // if the page itself is being downloaded right now (CleanupExpired removes that file later).
+        TryDelete(MetaPath(token));
+        if (File.Exists(MetaPath(token))) return false;
+        TryDelete(HtmlPath(token));
+        return true;
     }
 
     private RevenueAnalysisMeta? FindReusable(RevenueAnalysisRequest request) =>

@@ -492,6 +492,13 @@ public sealed class PayerMasterWorkflowService : IPayerMasterWorkflowService
         var where = new List<string> { "1=1" };
         var parameters = new List<SqlParameter>();
         if (!string.IsNullOrWhiteSpace(query.Master)) { where.Add("Master = @Master"); parameters.Add(new("@Master", query.Master.Trim())); }
+        if (query.AllowedLabIds is { } labIds)
+        {
+            // An entry's lab is its Lab Insurance Master record's; one whose record is gone has no known lab.
+            where.Add(labIds.Count == 0
+                ? "1=0"
+                : $"Master = 'Lab' AND RecordId IN (SELECT m.LabInsuranceMasterId FROM dbo.LabInsuranceMaster m WHERE m.LabId IN ({string.Join(",", labIds)}))");
+        }
         if (!string.IsNullOrWhiteSpace(query.ActionType)) { where.Add("ActionType = @ActionType"); parameters.Add(new("@ActionType", query.ActionType.Trim())); }
         if (!string.IsNullOrWhiteSpace(query.Search))
         {

@@ -995,7 +995,7 @@ public class AdminController : Controller
     }
 
     // ─────────────────────────────────────────────────────────────────────
-    // Dynamic menu management (Menu Master + Role Menu Mapping).
+    // Dynamic menu management (Menu Master + Access Control).
     // Screens proxy to LRN.ReportsApi (api/menu) and invalidate the navbar
     // cache after every save.
     // ─────────────────────────────────────────────────────────────────────
@@ -1006,7 +1006,16 @@ public class AdminController : Controller
 
     [HttpGet]
     [Authorize(Policy = MenuAccessFilter.FullAdminPolicy)]
-    public IActionResult RoleMenuMapping() => View();
+    public IActionResult AccessControl() => View();
+
+    // The two pages Access Control replaced: old bookmarks and menu items still open the right tab.
+    [HttpGet]
+    [Authorize(Policy = MenuAccessFilter.FullAdminPolicy)]
+    public IActionResult RoleMenuMapping() => RedirectToAction(nameof(AccessControl));
+
+    [HttpGet]
+    [Authorize(Policy = MenuAccessFilter.FullAdminPolicy)]
+    public IActionResult ReportVisibility() => RedirectToAction(nameof(AccessControl), new { tab = "reports" });
 
     [HttpGet]
     [Authorize(Policy = MenuAccessFilter.FullAdminPolicy)]
@@ -1081,23 +1090,46 @@ public class AdminController : Controller
         catch (InvalidOperationException ex) { return MenuError(ex); }
     }
 
+    /// <summary>
+    /// Saves the Access Control tabs that are in the request; a tab left out (null) is not touched, so one
+    /// tab can be saved alone or all three at once. <c>saved</c> lists the tabs that went through, also when a
+    /// later one fails, because each is its own Reports API call.
+    /// </summary>
     [HttpPost]
     [Authorize(Policy = MenuAccessFilter.FullAdminPolicy)]
     [ValidateAntiForgeryToken]
-    public async Task<IActionResult> SaveRoleMenus([FromBody] RoleMenuSaveDto dto, CancellationToken ct)
+    public async Task<IActionResult> SaveAccessControl([FromBody] RoleAccessSaveDto dto, CancellationToken ct)
     {
-        if (dto.RoleId <= 0) return BadRequest(new { message = "Select a role first." });
+        if (dto is null || dto.RoleId <= 0) return BadRequest(new { message = "Select a role first." });
+        var saved = new List<string>();
         try
         {
-            await _menuApi.SaveRoleMenusAsync(dto.RoleId, dto.MenuIds ?? new List<int>(), ct);
-            await _menuApi.SaveRoleFeaturesAsync(dto.RoleId, dto.Features ?? new List<RoleFeatureDto>(), ct);
-            _menuService.InvalidateCache();
-            return Json(new { success = true });
+            if (dto.MenuIds is not null)
+            {
+                await _menuApi.SaveRoleMenusAsync(dto.RoleId, dto.MenuIds, ct);
+                saved.Add("menus");
+            }
+            if (dto.Features is not null)
+            {
+                await _menuApi.SaveRoleFeaturesAsync(dto.RoleId, dto.Features, ct);
+                saved.Add("features");
+            }
+            if (dto.Reports is not null)
+            {
+                await _menuApi.SaveRoleReportVisibilityAsync(dto.RoleId, dto.Reports, ct);
+                saved.Add("reports");
+            }
+            return Json(new { saved });
         }
-        catch (InvalidOperationException ex) { return MenuError(ex); }
+        catch (InvalidOperationException ex) { return BadRequest(new { message = MenuErrorMessage(ex), saved }); }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
+        {
+            return StatusCode(StatusCodes.Status502BadGateway, new { message = "The menu service did not respond. Try again.", saved });
+        }
+        finally { _menuService.InvalidateCache(); }
     }
 
-    /// <summary>The Enable/Disable rows the Role Menu Mapping screen renders under the menu tree.</summary>
+    /// <summary>The options on the Access Control page's Other Screen Access tab.</summary>
     [HttpGet]
     [Authorize(Policy = MenuAccessFilter.FullAdminPolicy)]
     public async Task<IActionResult> MenuFeatures(CancellationToken ct)
@@ -1119,11 +1151,7 @@ public class AdminController : Controller
     // Reports pages, stored as Report.* rows of dbo.RoleFeatureAccess.
     // ─────────────────────────────────────────────────────────────────────
 
-    [HttpGet]
-    [Authorize(Policy = MenuAccessFilter.FullAdminPolicy)]
-    public IActionResult ReportVisibility() => View();
-
-    /// <summary>The pages, tabs and Key Insights the Report Visibility screen renders.</summary>
+    /// <summary>The pages, tabs and Key Insights on the Access Control page's Report Visibility tab.</summary>
     [HttpGet]
     [Authorize(Policy = MenuAccessFilter.FullAdminPolicy)]
     public IActionResult ReportVisibilityCatalog() =>
@@ -1149,26 +1177,10 @@ public class AdminController : Controller
             })
         }));
 
-    [HttpPost]
-    [Authorize(Policy = MenuAccessFilter.FullAdminPolicy)]
-    [ValidateAntiForgeryToken]
-    public async Task<IActionResult> SaveRoleReportVisibility([FromBody] RoleFeatureSaveDto dto, CancellationToken ct)
-    {
-        if (dto.RoleId <= 0) return BadRequest(new { message = "Select a role first." });
-        var features = (dto.Features ?? new List<RoleFeatureDto>())
-            .Where(f => f.FeatureKey.StartsWith(Models.ReportVisibility.ReportVisibilityCatalog.Prefix, StringComparison.Ordinal))
-            .ToList();
-        try
-        {
-            await _menuApi.SaveRoleReportVisibilityAsync(dto.RoleId, features, ct);
-            _menuService.InvalidateCache();
-            return Json(new { success = true });
-        }
-        catch (InvalidOperationException ex) { return MenuError(ex); }
-    }
-
     /// <summary>Surface the Reports API error body (JSON {message}) as a 400 the screens can toast.</summary>
-    private IActionResult MenuError(InvalidOperationException ex)
+    private IActionResult MenuError(InvalidOperationException ex) => BadRequest(new { message = MenuErrorMessage(ex) });
+
+    private static string MenuErrorMessage(InvalidOperationException ex)
     {
         var message = ex.Message;
         try
@@ -1177,6 +1189,6 @@ public class AdminController : Controller
             if (doc.RootElement.TryGetProperty("message", out var m)) message = m.GetString() ?? message;
         }
         catch (System.Text.Json.JsonException) { /* not JSON - use raw text */ }
-        return BadRequest(new { message });
+        return message;
     }
 }

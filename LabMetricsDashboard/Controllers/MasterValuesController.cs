@@ -461,11 +461,21 @@ public sealed class MasterValuesController : Controller
         });
     }
 
+    /// <summary>
+    /// The read-only Master Values pages: the Master Values roles, and any other role (e.g. Lab Admin) an
+    /// administrator maps to <paramref name="page"/> in Role Menu Mapping. This only opens the page - a
+    /// mapped role sees its own labs' rows, which each page's data call (or the Reports API) enforces.
+    /// </summary>
+    private async Task<bool> CanOpenPageAsync(string page, CancellationToken ct) =>
+        HasAnyMasterAccess
+        || await _menuService.CanAccessAsync(User, null, "MasterValues", page, ct);
+
     [HttpGet]
-    public IActionResult AuditTrail()
+    public async Task<IActionResult> AuditTrail(CancellationToken ct)
     {
-        if (!HasAnyMasterAccess) return Forbid();
+        if (!await CanOpenPageAsync(nameof(AuditTrail), ct)) return Forbid();
         ViewData["PageLabel"] = "Payer Master Audit Trail";
+        ViewData["OwnLabsOnly"] = !HasAnyMasterAccess;
         return View(new MasterValuesPageViewModel { Title = "Audit Trail", RoleLabel = RoleLabel });
     }
 
@@ -504,7 +514,7 @@ public sealed class MasterValuesController : Controller
     [HttpGet]
     public async Task<IActionResult> AuditData(CancellationToken ct)
     {
-        if (!HasAnyMasterAccess) return Forbid();
+        if (!await CanOpenPageAsync(nameof(AuditTrail), ct)) return Forbid();
         return Json(await _api.GetAuditAsync(Request.Query, ct));
     }
 
@@ -528,11 +538,9 @@ public sealed class MasterValuesController : Controller
     // Read-only screen; anyone with a Master Values screen may view it and download the logs, and so
     // may any other role (e.g. Lab Admin) an administrator maps to the page in Role Menu Mapping.
     // The page's data calls are not menu items, so they repeat the same check here; the Reports
-    // API applies it again (ReportAuditLogController).
+    // API applies it again (ReportAuditLogController), and limits a mapped role to its own labs' runs.
 
-    private async Task<bool> CanViewReportAuditAsync(CancellationToken ct) =>
-        HasAnyMasterAccess
-        || await _menuService.CanAccessAsync(User, null, "MasterValues", nameof(ReportAuditLog), ct);
+    private Task<bool> CanViewReportAuditAsync(CancellationToken ct) => CanOpenPageAsync(nameof(ReportAuditLog), ct);
 
     [HttpGet]
     public async Task<IActionResult> ReportAuditLog(CancellationToken ct)
@@ -580,11 +588,12 @@ public sealed class MasterValuesController : Controller
 
     // ── Master Data Snapshots: the weekly Parquet snapshots of each lab's Line Level, Claim Level
     // and LIMS tables (master file processor step 88), grouped by lab, then Run ID / week. Read-only.
+    // A role mapped to the page (Lab Admin) sees its own labs' runs, and the files it can open.
 
     [HttpGet]
-    public IActionResult MasterDataSnapshots()
+    public async Task<IActionResult> MasterDataSnapshots(CancellationToken ct)
     {
-        if (!HasAnyMasterAccess) return Forbid();
+        if (!await CanOpenPageAsync(nameof(MasterDataSnapshots), ct)) return Forbid();
         ViewData["PageLabel"] = "Master Data Snapshots";
         return View(new MasterValuesPageViewModel { Title = "Master Data Snapshots", RoleLabel = RoleLabel });
     }
@@ -653,13 +662,17 @@ public sealed class MasterValuesController : Controller
     }
 
     [HttpGet]
-    public async Task<IActionResult> MasterDataSnapshotRuns([FromServices] IMasterDataSnapshotRepository snapshots, CancellationToken ct)
+    public async Task<IActionResult> MasterDataSnapshotRuns([FromServices] IMasterDataSnapshotRepository snapshots,
+        [FromServices] LabConfigOptions labConfig, CancellationToken ct)
     {
-        if (!HasAnyMasterAccess) return Forbid();
+        if (!await CanOpenPageAsync(nameof(MasterDataSnapshots), ct)) return Forbid();
         try
         {
             var runs = await snapshots.GetRunsAsync(ct);
-            return Json(new { installed = runs is not null, runs = runs ?? [] });
+            var visible = (runs ?? [])
+                .Where(r => ReportSnapshotViewerController.CanViewLab(User, labConfig, r.LabId, r.LabName))
+                .ToList();
+            return Json(new { installed = runs is not null, runs = visible });
         }
         catch (Microsoft.Data.SqlClient.SqlException ex)
         {
@@ -669,12 +682,26 @@ public sealed class MasterValuesController : Controller
     }
 
     [HttpGet]
-    public async Task<IActionResult> MasterDataSnapshotFiles(long snapshotRunId, [FromServices] IMasterDataSnapshotRepository snapshots, CancellationToken ct)
+    public async Task<IActionResult> MasterDataSnapshotFiles(long snapshotRunId, [FromServices] IMasterDataSnapshotRepository snapshots,
+        [FromServices] LabConfigOptions labConfig, CancellationToken ct)
     {
-        if (!HasAnyMasterAccess) return Forbid();
+        if (!await CanOpenPageAsync(nameof(MasterDataSnapshots), ct)) return Forbid();
         try
         {
-            return Json(await snapshots.GetFilesAsync(snapshotRunId, ct));
+            var files = await snapshots.GetFilesAsync(snapshotRunId, ct);
+            if (HasAnyMasterAccess || files.Count == 0) return Json(files);
+
+            // The file rows carry no lab; a file's detail has its run's.
+            var run = await snapshots.GetFileAsync(files[0].SnapshotFileId, ct);
+            if (run is null || !ReportSnapshotViewerController.CanViewLab(User, labConfig, run.LabId, run.LabName)) return Forbid();
+
+            // Only what ReportSnapshotViewer opens for a lab's own users, without LRN's report logic notes.
+            var own = files
+                .Where(f => f.ResultSetName == SqlMasterDataSnapshotRepository.PageModelResultSet
+                            || ReportSnapshotViewerController.IsMasterData(f.ReportCode, f.ResultSetName))
+                .ToList();
+            foreach (var f in own) { f.LogicChanges = []; f.LogicObjects = null; }
+            return Json(own);
         }
         catch (Microsoft.Data.SqlClient.SqlException ex)
         {

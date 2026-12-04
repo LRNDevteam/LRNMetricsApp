@@ -26,16 +26,11 @@ public sealed class ReportAuditLogController : ControllerBase
     /// The Master Values roles, or any role an administrator has mapped to the Report Audit Log
     /// page (MasterValues/ReportAuditLog) in Role Menu Mapping - e.g. Lab Admin. Without the
     /// second half, mapping the page to such a role showed the menu but every call was refused.
+    /// A mapped role sees only its own labs' runs and logs (<see cref="PayerMasterRoles.LabScope"/>).
     /// </summary>
     private async Task<bool> CanViewAsync(CancellationToken ct)
-    {
-        if (PayerMasterRoles.CanViewLab(User) || PayerMasterRoles.CanViewPolicy(User)) return true;
-
-        var menus = await _menus.GetMenusForRolesAsync(PayerMasterRoles.RoleNames(User), ct);
-        return menus.Any(m => !m.IsDisabled
-            && string.Equals(m.ControllerName?.Trim(), "MasterValues", StringComparison.OrdinalIgnoreCase)
-            && string.Equals(m.ActionName?.Trim(), "ReportAuditLog", StringComparison.OrdinalIgnoreCase));
-    }
+        => PayerMasterRoles.CanViewLab(User) || PayerMasterRoles.CanViewPolicy(User)
+           || await _menus.IsMasterValuesPageMappedAsync(PayerMasterRoles.RoleNames(User), "ReportAuditLog", ct);
 
     [HttpGet("runs")]
     public async Task<ActionResult> Runs(
@@ -52,6 +47,7 @@ public sealed class ReportAuditLogController : ControllerBase
         {
             RunId = runId,
             LabId = labId,
+            AllowedLabIds = PayerMasterRoles.LabScope(User),
             FromDate = fromDate,
             ToDate = toDate,
             Mode = mode,
@@ -100,10 +96,11 @@ public sealed class ReportAuditLogController : ControllerBase
         catch (SqlException ex) when (ex.Number == 50000) { return BadRequest(new { message = ex.Message }); }
     }
 
-    private static ReportRunLogQuery Build(string? runId, string? logType, string? reportType, string? sourceSystem, DateTime? fromDate, DateTime? toDate, bool newest)
+    private ReportRunLogQuery Build(string? runId, string? logType, string? reportType, string? sourceSystem, DateTime? fromDate, DateTime? toDate, bool newest)
         => new()
         {
             RunId = runId,
+            AllowedLabIds = PayerMasterRoles.LabScope(User),
             LogType = logType,
             ReportType = reportType,
             SourceSystem = sourceSystem,

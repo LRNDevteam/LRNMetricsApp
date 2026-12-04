@@ -162,7 +162,7 @@ public class AccountController : Controller
         {
             _logger.LogWarning(
                 "Access denied for {UserName} with roles [{Roles}] - the page is not mapped to any "
-                + "of their roles in Admin > Role Menu Mapping.",
+                + "of their roles in Admin > Access Control.",
                 User.Identity?.Name ?? "(anonymous)",
                 string.Join(", ", User.Claims
                     .Where(c => c.Type == ClaimTypes.Role)
@@ -170,7 +170,7 @@ public class AccountController : Controller
 
             TempData["LoginError"] =
                 "Your account does not have access to that page. Ask an administrator to map it to "
-                + "your role under Admin > Role Menu Mapping.";
+                + "your role under Admin > Access Control.";
         }
 
         // Set by the OpenID Connect handler's OnRemoteFailure (cancelled, MFA not completed ...).

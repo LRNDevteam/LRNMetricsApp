@@ -35,6 +35,8 @@ public sealed class ReportAuditQuery
 {
     public string? RunId { get; set; }
     public int? LabId { get; set; }
+    /// <summary>The labs the caller may see; null for every lab, empty for none.</summary>
+    public IReadOnlyList<int>? AllowedLabIds { get; set; }
     public DateTime? FromDate { get; set; }
     public DateTime? ToDate { get; set; }
     /// <summary>All | Latest | LatestSuccess - see usp_ReportsWorkflowTracker_Pivot.</summary>
@@ -52,6 +54,8 @@ public sealed class ReportAuditQuery
 public sealed class ReportRunLogQuery
 {
     public string? RunId { get; set; }
+    /// <summary>The labs whose runs' logs the caller may see; null for every lab, empty for none.</summary>
+    public IReadOnlyList<int>? AllowedLabIds { get; set; }
     /// <summary>'Error', a comma list such as 'Error,Warning', or null for every type.</summary>
     public string? LogType { get; set; }
     public string? ReportType { get; set; }
@@ -164,6 +168,26 @@ public sealed class ReportAuditLogService : IReportAuditLogService
 
     public async Task<ReportAuditPivotResult> GetRunsAsync(ReportAuditQuery query, CancellationToken ct)
     {
+        if (query.AllowedLabIds is null) return await GetRunsCoreAsync(query, query.LabId, ct);
+
+        // The pivot takes one lab at a time. Filtering by id in SQL, rather than by the name on the rows,
+        // because the tracker and the run log spell lab names differently.
+        var merged = new ReportAuditPivotResult();
+        foreach (var labId in query.AllowedLabIds.Where(id => query.LabId is null || query.LabId == id))
+        {
+            var lab = await GetRunsCoreAsync(query, labId, ct);
+            merged.ReportColumns.AddRange(lab.ReportColumns.Except(merged.ReportColumns).ToList());
+            merged.Rows.AddRange(lab.Rows);
+        }
+        merged.Rows = merged.Rows
+            .OrderByDescending(r => r.SyncedOnDate ?? DateTime.MinValue)
+            .ThenByDescending(r => r.StartedOn ?? DateTime.MinValue)
+            .ToList();
+        return merged;
+    }
+
+    private async Task<ReportAuditPivotResult> GetRunsCoreAsync(ReportAuditQuery query, int? labId, CancellationToken ct)
+    {
         var result = new ReportAuditPivotResult();
         await using var conn = new SqlConnection(_connectionString);
         await conn.OpenAsync(ct);
@@ -171,7 +195,7 @@ public sealed class ReportAuditLogService : IReportAuditLogService
         await using (var cmd = new SqlCommand("dbo.usp_ReportsWorkflowTracker_Pivot", conn) { CommandType = CommandType.StoredProcedure })
         {
             AddNullable(cmd, "@RunId", SqlDbType.VarChar, 30, Trim(query.RunId));
-            AddNullable(cmd, "@LabId", SqlDbType.Int, 0, query.LabId);
+            AddNullable(cmd, "@LabId", SqlDbType.Int, 0, labId);
             AddNullable(cmd, "@FromDate", SqlDbType.Date, 0, query.FromDate?.Date);
             AddNullable(cmd, "@ToDate", SqlDbType.Date, 0, query.ToDate?.Date);
             cmd.Parameters.Add("@IncludeInactiveReports", SqlDbType.Bit).Value = query.IncludeInactiveReports;
@@ -223,7 +247,7 @@ public sealed class ReportAuditLogService : IReportAuditLogService
         {
             // Best effort: the pivot is the page's primary data, and a missing column or table in
             // the run log must not take the whole grid down with it.
-            try { await ApplyPipelineRunsAsync(conn, result, query, ct); }
+            try { await ApplyPipelineRunsAsync(conn, result, query, labId, ct); }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 _logger.LogWarning(ex, "Could not merge master file processor runs from dbo.LRN_Run_Log into the report audit log.");
@@ -239,7 +263,7 @@ public sealed class ReportAuditLogService : IReportAuditLogService
     /// "All" mode, adds the runs the pivot cannot show: FAILED runs, and every re-run / upload run
     /// whatever its outcome, that never produced a ReportsWorkflowTracker row.
     /// </summary>
-    private static async Task ApplyPipelineRunsAsync(SqlConnection conn, ReportAuditPivotResult result, ReportAuditQuery query, CancellationToken ct)
+    private static async Task ApplyPipelineRunsAsync(SqlConnection conn, ReportAuditPivotResult result, ReportAuditQuery query, int? labId, CancellationToken ct)
     {
         bool hasLabId, hasWeek;
         await using (var probe = new SqlCommand("""
@@ -292,6 +316,8 @@ public sealed class ReportAuditLogService : IReportAuditLogService
         // 2) Add the runs the pivot cannot show. "Latest" modes are one row per lab by definition,
         //    so extra rows would break their meaning; there the enrichment above is all that applies.
         if (!string.Equals(NormalizeMode(query.Mode), "All", StringComparison.Ordinal)) return;
+        // A run log without LabId cannot be narrowed to one lab, so it must not add every lab's runs.
+        if (labId is not null && !hasLabId) return;
 
         await using (var cmd = new SqlCommand($"""
             {Select($"TOP ({MaxPipelineRuns})")}
@@ -306,7 +332,7 @@ public sealed class ReportAuditLogService : IReportAuditLogService
             AddNullable(cmd, "@RunId", SqlDbType.VarChar, 30, Trim(query.RunId));
             AddNullable(cmd, "@FromDate", SqlDbType.Date, 0, query.FromDate?.Date);
             AddNullable(cmd, "@ToDate", SqlDbType.Date, 0, query.ToDate?.Date);
-            if (hasLabId) AddNullable(cmd, "@LabId", SqlDbType.Int, 0, query.LabId);
+            if (hasLabId) AddNullable(cmd, "@LabId", SqlDbType.Int, 0, labId);
 
             await using var rd = await cmd.ExecuteReaderAsync(ct);
             while (await rd.ReadAsync(ct))
@@ -413,6 +439,21 @@ public sealed class ReportAuditLogService : IReportAuditLogService
 
     public async Task<IReadOnlyList<ReportRunLogEntry>> GetLogsAsync(ReportRunLogQuery query, CancellationToken ct)
     {
+        // The log rows carry no lab, so a lab-scoped caller is limited to the runs of their labs.
+        HashSet<string>? allowedRuns = null;
+        if (query.AllowedLabIds is not null)
+        {
+            var runs = await GetRunsAsync(new ReportAuditQuery
+            {
+                RunId = query.RunId,
+                AllowedLabIds = query.AllowedLabIds,
+                IncludeInactiveReports = true,
+                IncludePipelineRuns = true
+            }, ct);
+            allowedRuns = runs.Rows.Select(r => r.RunId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (allowedRuns.Count == 0) return [];
+        }
+
         var entries = new List<ReportRunLogEntry>();
         await using var conn = new SqlConnection(_connectionString);
         await conn.OpenAsync(ct);
@@ -442,7 +483,7 @@ public sealed class ReportAuditLogService : IReportAuditLogService
                 CreatedBy = ReadString(reader, 8)
             });
         }
-        return entries;
+        return allowedRuns is null ? entries : entries.Where(e => allowedRuns.Contains(e.RunId)).ToList();
     }
 
     public async Task<IReadOnlyList<PipelineErrorEntry>> GetPipelineErrorsAsync(string? runId, string? labName, CancellationToken ct)

@@ -159,7 +159,7 @@ BEGIN
      (27, 23,   N'Roles',                         N'Admin',             N'Roles',                       N'bi-shield-check',               4, 0, N'system'),
      (28, 23,   N'Manage Labs',                   N'Admin',             N'ManageLabs',                  N'bi-buildings',                  5, 0, N'system'),
      (29, 23,   N'Menu Master',                   N'Admin',             N'MenuMaster',                  N'bi-list-nested',                6, 0, N'system'),
-     (30, 23,   N'Role Menu Mapping',             N'Admin',             N'RoleMenuMapping',             N'bi-person-gear',                7, 0, N'system');
+     (30, 23,   N'Access Control',                N'Admin',             N'AccessControl',               N'bi-person-gear',                7, 0, N'system');
 
     SET IDENTITY_INSERT dbo.MenuItems OFF;
 

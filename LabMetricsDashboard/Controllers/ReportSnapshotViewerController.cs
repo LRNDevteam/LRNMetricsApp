@@ -440,9 +440,12 @@ public sealed class ReportSnapshotViewerController : Controller
 
     // ── helpers ───────────────────────────────────────────────────────────────
 
-    private static bool IsMasterData(MasterDataSnapshotFileDetail file) =>
-        Codes.MasterData.Contains(file.ReportCode, StringComparer.OrdinalIgnoreCase)
-        && string.Equals(file.ResultSetName, "Data", StringComparison.OrdinalIgnoreCase);
+    private static bool IsMasterData(MasterDataSnapshotFileDetail file) => IsMasterData(file.ReportCode, file.ResultSetName);
+
+    /// <summary>A Line Level / Claim Level / LIMS file: the Parquet files a lab's own users may open.</summary>
+    internal static bool IsMasterData(string reportCode, string resultSetName) =>
+        Codes.MasterData.Contains(reportCode, StringComparer.OrdinalIgnoreCase)
+        && string.Equals(resultSetName, "Data", StringComparison.OrdinalIgnoreCase);
 
     private IActionResult Unavailable(string message, MasterDataSnapshotFileDetail? file = null)
     {

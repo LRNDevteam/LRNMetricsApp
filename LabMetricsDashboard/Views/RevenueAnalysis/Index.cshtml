@@ -148,7 +148,7 @@
 
 @if (Model.Recent.Count > 0)
 {
-    <div class="card shadow-sm mb-3">
+    <div class="card shadow-sm mb-3" id="ra-recent">
         <div class="card-header bg-white fw-semibold">Built recently for @Model.LabDisplayName</div>
         <div class="table-responsive">
             <table class="table table-sm table-hover mb-0 align-middle">
@@ -169,6 +169,10 @@
                                 <button type="button" class="btn btn-link btn-sm p-0 me-2 ra-use" data-token="@m.Token"
                                         data-label="@m.SourceLabel · @m.Claims.ToString("N0") claims">Use</button>
                                 <a class="btn btn-link btn-sm p-0" href="@Url.Content($"~/RevenueAnalysis/Download/{m.Token}")">Download</a>
+                                @if (Model.DeletableTokens.Contains(m.Token))
+                                {
+                                    <button type="button" class="btn btn-link btn-sm p-0 ms-2 text-danger ra-delete" data-token="@m.Token">Delete</button>
+                                }
                             </td>
                         </tr>
                     }
@@ -232,6 +236,42 @@
         activate(b.dataset.token, b.dataset.label, []);
         setStatus('Using the dashboard built earlier. Open any page below.', 'text-success');
         window.scrollTo({ top: 0, behavior: 'smooth' });
+    }));
+
+    function deactivate() {
+        token = null;
+        tiles.forEach(b => b.disabled = true);
+        openAll.disabled = true;
+        download.classList.add('disabled');
+        download.setAttribute('aria-disabled', 'true');
+        download.href = '#';
+        current.textContent = 'Generate a dashboard to open its pages.';
+        warnings.innerHTML = '';
+    }
+
+    document.querySelectorAll('.ra-delete').forEach(b => b.addEventListener('click', async () => {
+        if (!confirm('Delete this built dashboard? Files already downloaded are not affected.')) return;
+        b.disabled = true;
+        try {
+            const res = await fetch('@Url.Action("Delete")', {
+                method: 'POST',
+                headers: {
+                    'Accept': 'application/json',
+                    'RequestVerificationToken': form.querySelector('input[name="__RequestVerificationToken"]').value
+                },
+                body: new URLSearchParams({ token: b.dataset.token })
+            });
+            const r = await res.json();
+            if (!r.ok) throw new Error(r.error || r.message || 'The dashboard could not be deleted.');
+            if (token === b.dataset.token) deactivate();
+            b.closest('tr').remove();
+            const card = document.getElementById('ra-recent');
+            if (!card.querySelector('tbody tr')) card.remove();
+            setStatus('Dashboard deleted.', 'text-success');
+        } catch (err) {
+            b.disabled = false;
+            setStatus('<i class="bi bi-x-circle"></i> ' + esc(err.message), 'text-danger');
+        }
     }));
 
     async function poll(jobId) {
