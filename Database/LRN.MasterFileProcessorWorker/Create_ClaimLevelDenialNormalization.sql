@@ -15,11 +15,11 @@
 
     DenialDescription     The description of each normalized code, text only - no code in front:
                           "<description of 10>; <description of 189>".
-    DenialActionCategory  The action category of each code, text only, "; " between codes.
+    DenialActionCategory  The denial category of each code, text only, "; " between codes.
 
                           Both come from LRNMaster.dbo.DenialCategoryMaster, matched on the
-                          normalized code. A code that master lacks (or a blank category) falls
-                          back to the Denial-Action cascade below.
+                          normalized code. A missing description falls back to the
+                          Denial-Action cascade below; a missing category stays blank.
 
     DenialActionCode,     From the Denial-Action cascade, in this order:
     DenialSLA,              1. dbo.DenialCodeMaster (this lab's Denial-Action master), raw code
@@ -30,6 +30,11 @@
                           The Denial-Action masters hold only the prefixed codes (CO10, PR10, PI10)
                           and all three share one row's values, which is why steps 3 and 4 match on
                           the normalized code.
+
+    LineLevelData only    DenialClassification, CoverageStatus, ICDComplianceStatus, DenialValidity,
+                          ActionCode, ActionCategory, Task - from the same cascade. Where a code has
+                          several rows, the one with N/A coverage and ICD status is used; without
+                          one, a field the rows disagree on is left blank.
 
     A value repeated across a cell's codes is written once.
 
@@ -176,7 +181,16 @@ DECLARE cols CURSOR LOCAL FAST_FORWARD FOR
     CROSS JOIN (VALUES (N'DenialActionCategory', N'nvarchar(2000)'),
                        (N'DenialActionCode',     N'nvarchar(400)'),
                        (N'DenialSLA',            N'nvarchar(200)'),
-                       (N'DenialPriority',       N'nvarchar(200)')) AS c(name, type);
+                       (N'DenialPriority',       N'nvarchar(200)')) AS c(name, type)
+    UNION ALL
+    SELECT N'LineLevelData', c.name, c.type
+    FROM (VALUES (N'DenialClassification', N'nvarchar(1000)'),
+                 (N'CoverageStatus',       N'nvarchar(1000)'),
+                 (N'ICDComplianceStatus',  N'nvarchar(1000)'),
+                 (N'DenialValidity',       N'nvarchar(1000)'),
+                 (N'ActionCode',           N'nvarchar(400)'),
+                 (N'ActionCategory',       N'nvarchar(1000)'),
+                 (N'Task',                 N'nvarchar(2000)')) AS c(name, type);
 OPEN cols;
 FETCH NEXT FROM cols INTO @t, @c, @type;
 WHILE @@FETCH_STATUS = 0

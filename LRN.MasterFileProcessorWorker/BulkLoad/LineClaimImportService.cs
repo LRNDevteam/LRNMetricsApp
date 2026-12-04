@@ -423,7 +423,8 @@ public sealed class LineClaimImportService
         try
         {
             var enrichment = await _denialEnricher
-                .EnrichAsync(lab, level.SqlTableName, ct)
+                .EnrichAsync(lab, level.SqlTableName,
+                    lineLevel: string.Equals(fileType, FileTypes.LineLevel, StringComparison.OrdinalIgnoreCase), ct)
                 .ConfigureAwait(false);
 
             if (enrichment.Skipped)

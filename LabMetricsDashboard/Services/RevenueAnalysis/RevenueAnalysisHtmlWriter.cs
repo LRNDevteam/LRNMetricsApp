@@ -331,6 +331,9 @@ internal static class RevenueAnalysisHtmlWriter
         WriteDict(w, "dcode", d.DCode);
         WriteDict(w, "ddesc", d.DDesc);
         WriteDict(w, "dcat", d.DCat);
+        // Only when the line data has classifications: the page's chart falls back to dcat without it.
+        if (claims.Any(c => c.DenialClasses is not null))
+            WriteDict(w, "dclass", claims.Select(c => c.DenialClasses is null ? "" : string.Join("; ", c.DenialClasses)).ToArray());
         WriteDict(w, "ar", d.Ar);
         WriteDict(w, "cs", d.Cs);
         WriteFlags(w, "fp", d.FullyPaid);

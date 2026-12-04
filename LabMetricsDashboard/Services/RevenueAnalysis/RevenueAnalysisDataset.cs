@@ -42,6 +42,8 @@ internal static class RaColumns
     public static readonly string[] Units = ["Units"];
     public static readonly string[] Modifier = ["Modifier", "Modifiers"];
     public static readonly string[] PayStatus = ["PayStatus", "Pay_Status"];
+    /// <summary>Filled by the Master File Processor; older snapshots and labs not re-imported since lack it.</summary>
+    public static readonly string[] DenialClass = ["DenialClassification"];
 
     private static readonly string[][] Shared =
     [
@@ -54,7 +56,7 @@ internal static class RaColumns
         .SelectMany(a => a).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
     public static readonly IReadOnlyList<string> LineLevel = Shared
-        .Concat([Posting, Cpt, Units, Modifier, PayStatus])
+        .Concat([Posting, Cpt, Units, Modifier, PayStatus, DenialClass])
         .SelectMany(a => a).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 }
 
@@ -191,6 +193,9 @@ internal sealed class RaClaim
     public string Panel = "", PayerCode = "", PayerType = "", Payer = "", Clinic = "", SalesRep = "",
         Referring = "", PatientId = "", Status = "", DenialRaw = "";
     public double Ch, Tp, Ip, Pp, Adj, Pb, Ib;
+
+    /// <summary>The distinct DenialClassification values of the claim's lines; null when none has one.</summary>
+    public SortedSet<string>? DenialClasses;
 }
 
 internal sealed class RaLine
@@ -304,7 +309,7 @@ internal sealed class RevenueAnalysisDataset
 
     // ---------------------------------------------------------------- lines
     private int _lId, _lAcc, _lDos, _lPost, _lPanel, _lRef, _lCh, _lIp, _lPp, _lTp, _lIa, _lPa, _lTa, _lIb, _lPb, _lTb,
-        _lCpt, _lUnits, _lMod, _lPay;
+        _lCpt, _lUnits, _lMod, _lPay, _lClass;
 
     public void BeginLines(IReadOnlyList<string> columns)
     {
@@ -316,6 +321,7 @@ internal sealed class RevenueAnalysisDataset
         _lTa = m.Find(RaColumns.TotAdj); _lIb = m.Find(RaColumns.InsBal); _lPb = m.Find(RaColumns.PatBal);
         _lTb = m.Find(RaColumns.TotBal); _lCpt = m.Find(RaColumns.Cpt); _lUnits = m.Find(RaColumns.Units);
         _lMod = m.Find(RaColumns.Modifier); _lPay = m.Find(RaColumns.PayStatus);
+        _lClass = m.Find(RaColumns.DenialClass);
         if (_lPay < 0) Warnings.Add("Line Level has no PayStatus column - CPT Paid % falls back to payments ÷ charges.");
 
         if (_lId < 0 && _lAcc < 0)
@@ -353,6 +359,10 @@ internal sealed class RevenueAnalysisDataset
         var units = RaValue.Money(r, _lUnits);
         l.Units = units > 0 ? units : (l.Cpt.Length > 0 ? 1 : 0);
         Lines.Add(l);
+
+        // A line with several denial codes holds several classifications, "; " between them.
+        foreach (var cls in RaValue.Text(r, _lClass).Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            (Claims[ci].DenialClasses ??= new SortedSet<string>(StringComparer.OrdinalIgnoreCase)).Add(cls);
     }
 
     /// <summary>

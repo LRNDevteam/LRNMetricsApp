@@ -48,8 +48,8 @@ GO
 
 GO
 
-DECLARE @LabId    INT           = 16,          -- <<< Cove
-        @LabName  VARCHAR(120)  = 'Elixir',     -- <<< must match dbo.LRN_Run_Log.LabName
+DECLARE @LabId    INT           = 4,          -- <<< Cove
+        @LabName  VARCHAR(120)  = 'Cove',     -- <<< must match dbo.LRN_Run_Log.LabName
         @WhatIf   BIT           = 0;          -- <<< 1 = preview only, 0 = actually delete
 
 ------------------------------------------------------------------------------------------------

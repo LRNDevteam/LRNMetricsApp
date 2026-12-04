@@ -1719,18 +1719,44 @@ public static partial class SelfTests
         withCategory.AddSuper("CO16", new DenialCodeInfo("Super wording for 16.", "Missing Info", "RB", "15", "High"));
 
         var ten = DenialCodeNormalizer.DeriveAll("CO10", withCategory);
-        Check("Category: CO10 takes the Category Master's description and action category (matched on 10)",
-            ten.Description == "Category wording for 10." && ten.ActionCategory == "ICD-10 Codes Related Issues");
+        Check("Category: CO10 takes the Category Master's description and category (matched on 10)",
+            ten.Description == "Category wording for 10." && ten.Category == "ICD-10 Codes Related Issues");
         Check("Category: action code, SLA and priority still come from the Super Master",
-            ten.ActionCode == "RB" && ten.Sla == "15" && ten.Priority == "High");
+            ten.ActionCategory == "Super category" && ten.ActionCode == "RB" && ten.Sla == "15" && ten.Priority == "High");
 
         var b7 = DenialCodeNormalizer.DeriveAll("B7", withCategory);
-        Check("Category: a Category Master code without a category falls back to the Super Master's",
-            b7.Description == "Provider not certified." && b7.ActionCategory == "Credentialing");
+        Check("Category: a blank Category Master category stays blank; the Super Master's is its own column",
+            b7.Description == "Provider not certified." && b7.Category is null && b7.ActionCategory == "Credentialing");
 
         var sixteen = DenialCodeNormalizer.DeriveAll("CO16", withCategory);
         Check("Category: a code the Category Master lacks is described by the Super Master",
-            sixteen.Description == "Super wording for 16." && sixteen.ActionCategory == "Missing Info");
+            sixteen.Description == "Super wording for 16." && sixteen.Category is null && sixteen.ActionCategory == "Missing Info");
+
+        // Denial-Action master fields: raw code, the lab's copy first, then LRNMaster.
+        static DenialCodeInfo Row(string coverage, string icd, string task, string action = "Appeal") => new(
+            "Text.", action, "APP", "15", "High", Classification: "Class", CoverageStatus: coverage,
+            IcdComplianceStatus: icd, Validity: "Valid", Task: task);
+
+        var mapper = new DenialDescriptionLookup();
+        mapper.AddLab("CO50", Row("N/A", "N/A", "Lab task"));
+        mapper.AddSuper("CO50", Row("N/A", "N/A", "Super task"));
+        mapper.AddSuper("PR50", Row("N/A", "N/A", "PR task"));
+        mapper.AddSuper("CO11", Row("Covered", "ICD Compliant", "Covered task"));
+        mapper.AddSuper("CO11", Row("N/A", "N/A", "General task"));
+        mapper.AddSuper("CO12", Row("Covered", "ICD Compliant", "Task A"));
+        mapper.AddSuper("CO12", Row("Non-Covered", "ICD Compliant", "Task B"));
+        mapper.AddSuper("CO12", Row("Covered", "ICD Compliant", "Task A"));
+
+        Check("Mapper: the lab's row beats LRNMaster's, and every field is filled",
+            DenialCodeNormalizer.DeriveAll("CO-50", mapper) is { Task: "Lab task", Classification: "Class", CoverageStatus: "N/A",
+                IcdComplianceStatus: "N/A", Validity: "Valid", ActionCode: "APP", ActionCategory: "Appeal" });
+        Check("Mapper: a code the lab does not have comes from LRNMaster, matched on the raw code",
+            DenialCodeNormalizer.DeriveAll("PR50", mapper).Task == "PR task"
+            && DenialCodeNormalizer.DeriveAll("CO50, PR50", mapper).Task == "Lab task; PR task");
+        Check("Mapper: of several rows for a code, the N/A coverage and ICD row wins",
+            DenialCodeNormalizer.DeriveAll("CO11", mapper) is { Task: "General task", CoverageStatus: "N/A" });
+        Check("Mapper: without one, fields the rows disagree on stay blank",
+            DenialCodeNormalizer.DeriveAll("CO12", mapper) is { Task: null, CoverageStatus: null, IcdComplianceStatus: "ICD Compliant", ActionCode: "APP" });
 
         // The Category Master holds OA252 and OA231 under their OA codes (and a plain 252 for
         // another denial): the plain code wins, the OA row answers only when there is no plain one.
@@ -1743,14 +1769,14 @@ public static partial class SelfTests
         Check("Category: OA252 finds the plain 252 row first, once OA is removed",
             DenialCodeNormalizer.DeriveAll("OA252", oaCategory).Description == "Plain 252.");
         Check("Category: OA-231 has no plain 231 row, so the OA231 row answers",
-            DenialCodeNormalizer.DeriveAll("OA-231", oaCategory) is { Description: "Mutually exclusive procedures.", ActionCategory: "Bundling" });
+            DenialCodeNormalizer.DeriveAll("OA-231", oaCategory) is { Description: "Mutually exclusive procedures.", Category: "Bundling" });
         Check("Category: '-' and '.' are ignored on both sides (N-357 finds master N.357)",
             DenialCodeNormalizer.DeriveAll("N-357", oaCategory).Description == "Dotted master code.");
 
         var both = DenialCodeNormalizer.DeriveAll("CO10, CO189, PR10", withCategory);
         Check("Category: a multi-code cell joins each value with '; ', a repeated value written once",
             both.Description == "Category wording for 10.; Category wording for 189."
-            && both.ActionCategory == "ICD-10 Codes Related Issues; Medical Necessity"
+            && both.Category == "ICD-10 Codes Related Issues; Medical Necessity"
             && both.ActionCode == "RB; AP" && both.Sla == "15; 30" && both.Priority == "High; Medium");
 
         Check("Denial: a cell with no described code yields null",

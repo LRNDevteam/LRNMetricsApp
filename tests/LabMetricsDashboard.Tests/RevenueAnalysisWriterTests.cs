@@ -31,7 +31,7 @@ public sealed class RevenueAnalysisWriterTests
     [
         "ClaimID", "DateofService", "PostingDate", "CPTCode", "Units", "Modifier", "Panelname", "ReferringProvider",
         "ChargeAmount", "InsurancePayment", "PatientPayment", "TotalPayments", "TotalAdjustments", "InsuranceBalance", "PatientBalance",
-        "PayStatus"
+        "PayStatus", "DenialClassification"
     ];
 
     private static object?[] Claim(string id, string dos, string status, string denial, decimal ch, decimal ip, decimal pp, decimal adj,
@@ -41,11 +41,11 @@ public sealed class RevenueAnalysisWriterTests
         status, denial, ch.ToString(), ip.ToString(), pp.ToString(), (ip + pp).ToString(), adj.ToString(), ib.ToString(), pb.ToString()
     ];
 
-    private static object?[] Line(string id, string cpt, string mods, decimal ch, decimal tp, decimal adj, decimal ib) =>
+    private static object?[] Line(string id, string cpt, string mods, decimal ch, decimal tp, decimal adj, decimal ib, string? cls = null) =>
     [
         id, "2026-01-15", "03/02/2026", cpt, "1", mods, "UTI Panel", "Dr Smith",
         ch.ToString(), tp.ToString(), "0", tp.ToString(), adj.ToString(), ib.ToString(), "0",
-        tp > 0 ? "Partially Paid" : adj > 0 ? "Adjusted" : "Denied"
+        tp > 0 ? "Partially Paid" : adj > 0 ? "Adjusted" : "Denied", cls
     ];
 
     private static RevenueAnalysisDataset BuildDataset()
@@ -62,9 +62,9 @@ public sealed class RevenueAnalysisWriterTests
         data.AddClaim(Claim("C7", "2023-05-01", "Fully Paid", "", 100, 100, 0, 0, 0, 0));       // outside the DOS window
 
         data.BeginLines(LineColumns);
-        data.AddLine(Line("C2", "87798", "59, 91", 300, 100, 50, 150));
+        data.AddLine(Line("C2", "87798", "59, 91", 300, 100, 50, 150, "Duplicate Claim"));
         data.AddLine(Line("C1", "80305", "QW", 300, 250, 50, 0));
-        data.AddLine(Line("C2", "87481.00", "", 200, 0, 0, 200));
+        data.AddLine(Line("C2", "87481.00", "", 200, 0, 0, 200, "Duplicate Claim; Authorization Denial"));
         data.AddLine(Line("C3", "0240U", "", 400, 0, 0, 400));
         data.AddLine(Line("ZZ", "80305", "", 10, 0, 0, 10));                                   // no such claim
         return data;
@@ -161,6 +161,8 @@ public sealed class RevenueAnalysisWriterTests
         Assert.Equal("16", Cat("dcode", 2));
         Assert.Equal("Claims Edits Related Issues", Cat("dcat", 2));
         Assert.Equal("Uncategorized denial code", Cat("dcat", 1));
+        Assert.Equal("Authorization Denial; Duplicate Claim", Cat("dclass", 1));   // distinct across the claim's lines
+        Assert.Equal("", Cat("dclass", 2));
         Assert.Equal("Self Pay", Cat("bm", 4));
         Assert.Equal("Insurance", Cat("bm", 0));
         Assert.Equal("Aetna RAW", Cat("payer", 0));                          // PayerName_Raw, not PayerName

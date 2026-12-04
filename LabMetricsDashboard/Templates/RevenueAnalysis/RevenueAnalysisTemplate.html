@@ -1209,7 +1209,7 @@ body{background:var(--mist);}
     <div class="panel">
         <div class="panel-head"><div class="panel-head-left">
           <div class="eyebrow">Denial Categorization</div>
-          <h3>Denied claims by category</h3>
+          <h3 id="dcat-title">Denied claims by category</h3>
           <div class="hint" id="dcat-topn-note"></div>
         </div>
         <div class="chip-toggle topn-toggle" id="dcat-topn" role="group" aria-label="Number of categories shown">
@@ -2267,6 +2267,14 @@ function computeDenial(idx, mode){
   groupBy(d, catOf).forEach((arr,cat)=>by_category.push({category:cat, claims:arr.length, billed:sum(arr,'ch'),
     insurance_balance: sum(arr,'ib'), pct_of_denials: n? arr.length/n*100 : 0}));
   by_category.sort((a,b)=>b.claims-a.claims);
+  // Line-level DenialClassification: each claim counts once under every classification its lines carry.
+  let by_class = null;
+  if (RAW.dclass){
+    const m = new Map();
+    d.forEach(i=>(g('dclass',i) || 'No classification').split('; ').forEach(c=>{ if (!m.has(c)) m.set(c,[]); m.get(c).push(i); }));
+    by_class = Array.from(m, ([cat,arr])=>({category:cat, claims:arr.length, billed:sum(arr,'ch'), pct_of_denials: n? arr.length/n*100 : 0}));
+    by_class.sort((a,b)=>b.claims-a.claims);
+  }
   const by_code = [];
   groupBy(d, i=>codeOf(i)).forEach((arr,code)=>by_code.push({code, desc: topKey(arr,i=>g('ddesc',i)) || 'AR Category = Denied, no denial code on file',
     category: topKey(arr, catOf), claims:arr.length, billed:sum(arr,'ch'),
@@ -2294,7 +2302,7 @@ function computeDenial(idx, mode){
     payer_cat.push({payer, total:arr.length, billed:sum(arr,'ch'), ib:sum(arr,'ib'), cats});
   });
   payer_cat.sort((a,b)=>b.total-a.total);
-  return {overview, trend, by_category, by_code, by_payer: dim(i=>g('payer',i)), by_otype: dim(i=>g('otype',i)), by_ar, by_group, payer_cat};
+  return {overview, trend, by_category, by_class, by_code, by_payer: dim(i=>g('payer',i)), by_otype: dim(i=>g('otype',i)), by_ar, by_group, payer_cat};
 }
 
 /* ================================================================
@@ -3232,8 +3240,10 @@ function renderPayerCategory(){
 ================================================================ */
 let denialCodeCtrl=null, denialPayerCtrl=null, denialOtypeCtrl=null;
 function renderDenialCategoryChart(){
-  const all = DATA.denial.by_category, cats = takeTop(all, topN('dcat-topn', 10));
-  topNNote('dcat-topn-note', cats.length, all.length, 'categories');
+  const byClass = DATA.denial.by_class, all = byClass || DATA.denial.by_category, cats = takeTop(all, topN('dcat-topn', 10));
+  document.getElementById('dcat-title').textContent = byClass ? 'Denied claims by denial classification' : 'Denied claims by category';
+  topNNote('dcat-topn-note', cats.length, all.length, byClass ? 'classifications' : 'categories');
+  if (byClass) document.getElementById('dcat-topn-note').textContent += ' Distinct claims; a claim with several classifications counts once in each.';
   sizeHbar('chart-denial-category', cats.length, 32, 260);
   safeNewChart(document.getElementById('chart-denial-category'), {
     type:'bar',
