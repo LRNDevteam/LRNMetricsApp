@@ -14,10 +14,28 @@ namespace LRN.ReportsApi.Controllers;
 public sealed class ReportAuditLogController : ControllerBase
 {
     private readonly IReportAuditLogService _service;
+    private readonly IMenuRepository _menus;
 
-    public ReportAuditLogController(IReportAuditLogService service) => _service = service;
+    public ReportAuditLogController(IReportAuditLogService service, IMenuRepository menus)
+    {
+        _service = service;
+        _menus = menus;
+    }
 
-    private bool CanView => PayerMasterRoles.CanViewLab(User) || PayerMasterRoles.CanViewPolicy(User);
+    /// <summary>
+    /// The Master Values roles, or any role an administrator has mapped to the Report Audit Log
+    /// page (MasterValues/ReportAuditLog) in Role Menu Mapping - e.g. Lab Admin. Without the
+    /// second half, mapping the page to such a role showed the menu but every call was refused.
+    /// </summary>
+    private async Task<bool> CanViewAsync(CancellationToken ct)
+    {
+        if (PayerMasterRoles.CanViewLab(User) || PayerMasterRoles.CanViewPolicy(User)) return true;
+
+        var menus = await _menus.GetMenusForRolesAsync(PayerMasterRoles.RoleNames(User), ct);
+        return menus.Any(m => !m.IsDisabled
+            && string.Equals(m.ControllerName?.Trim(), "MasterValues", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(m.ActionName?.Trim(), "ReportAuditLog", StringComparison.OrdinalIgnoreCase));
+    }
 
     [HttpGet("runs")]
     public async Task<ActionResult> Runs(
@@ -29,7 +47,7 @@ public sealed class ReportAuditLogController : ControllerBase
         [FromQuery] bool includeInactiveReports,
         CancellationToken ct)
     {
-        if (!CanView) return Denied();
+        if (!await CanViewAsync(ct)) return Denied();
         var query = new ReportAuditQuery
         {
             RunId = runId,
@@ -56,7 +74,7 @@ public sealed class ReportAuditLogController : ControllerBase
         [FromQuery] bool newest,
         CancellationToken ct)
     {
-        if (!CanView) return Denied();
+        if (!await CanViewAsync(ct)) return Denied();
         try { return Ok(await _service.GetLogsAsync(Build(runId, logType, reportType, sourceSystem, fromDate, toDate, newest), ct)); }
         catch (SqlException ex) when (ex.Number == 50000) { return BadRequest(new { message = ex.Message }); }
     }
@@ -73,7 +91,7 @@ public sealed class ReportAuditLogController : ControllerBase
         [FromQuery] bool newest,
         CancellationToken ct)
     {
-        if (!CanView) return Denied();
+        if (!await CanViewAsync(ct)) return Denied();
         try
         {
             var (content, fileName) = await _service.ExportLogsAsync(Build(runId, logType, reportType, sourceSystem, fromDate, toDate, newest), ct);

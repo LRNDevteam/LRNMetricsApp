@@ -84,5 +84,16 @@ BEGIN
 END
 GO
 
+-- ---------- 4. Password users who cannot receive a sign-in code ----------
+-- Every password sign-in now needs the emailed code (LabMetricsDashboard LoginCode:AppliesTo = AllLocal),
+-- for LRN Metrics users too. Give each user listed here an email address BEFORE deploying, or they
+-- cannot sign in.
+SELECT u.LabUserID, u.UserName, u.Email
+FROM dbo.LabUsers u
+WHERE ISNULL(u.IsActive, 0) = 1 AND u.AuthProvider = 'Local'
+  AND ISNULL(LTRIM(RTRIM(u.Email)), N'') NOT LIKE N'%_@_%._%'
+ORDER BY u.UserName;
+GO
+
 PRINT 'AR Workbench sign-in accounts ready.';
 GO

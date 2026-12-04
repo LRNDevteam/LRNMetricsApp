@@ -1,5 +1,9 @@
+using System.Security.Claims;
+using LRN.ReportsApi.Controllers;
 using LRN.ReportsApi.Models;
 using LRN.ReportsApi.Services.UserMail;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Xunit;
@@ -99,6 +103,41 @@ public class UserMailFailureTests
         Assert.Contains("your LRN administrator", html);
     }
 
+    // Who may have an invitation sent. The target (LabUserID 7) is in lab 2.
+    [Theory]
+    [InlineData("Super Admin", 9, "AR Workbench - AR Agent", true)]   // any lab
+    [InlineData("Lab Admin", 2, "AR Workbench - AR Agent", true)]     // own lab
+    [InlineData("Lab Admin", 9, "AR Workbench - AR Agent", false)]    // another lab
+    [InlineData("Lab Admin", 2, "LRN Admin", false)]                  // an administrator's account
+    [InlineData("Viewer", 2, "AR Workbench - AR Agent", false)]
+    public async Task Invitations_are_limited_to_the_callers_reach(string callerRole, int callerLab, string targetRole, bool allowed)
+    {
+        var repo = new FakeRepository { CallerLab = callerLab, TargetRole = targetRole };
+        var controller = new UserMailController(Service(repo, new FailingSender("x")), repo, NullLogger<UserMailController>.Instance)
+        {
+            ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext
+                {
+                    User = new ClaimsPrincipal(new ClaimsIdentity(
+                        [new Claim(ClaimTypes.NameIdentifier, FakeRepository.CallerId.ToString()), new Claim(ClaimTypes.Role, callerRole)], "test"))
+                }
+            }
+        };
+
+        var result = await controller.SendInvitation(7, null, default);
+
+        Assert.Equal(allowed ? 200 : 403, Assert.IsAssignableFrom<ObjectResult>(result).StatusCode);
+    }
+
+    [Fact]
+    public void Sign_in_code_email_names_the_users_application()
+    {
+        var html = LoginCodeService.BuildHtml("u@example.com", "123456", 10, null, [], UserMailApplications.LrnMetrics);
+        Assert.Contains("LRN Metrics", html);
+        Assert.DoesNotContain("AR Workbench", html);
+    }
+
     private sealed class StaticOptions(UserMailOptions value) : IOptionsMonitor<UserMailOptions>
     {
         public UserMailOptions CurrentValue => value;
@@ -124,12 +163,15 @@ public class UserMailFailureTests
 
     private sealed class FakeRepository : IUserMailRepository
     {
+        public const int CallerId = 1;
+        public int CallerLab { get; init; } = 2;
+        public string TargetRole { get; init; } = "AR Workbench - AR Agent";
         public bool FailCreateInvitation { get; init; }
         public bool FailLog { get; init; }
         public List<LogEntry> Logs { get; } = new();
 
         public Task<UserMailTarget?> GetTargetAsync(int labUserId, CancellationToken ct) =>
-            Task.FromResult<UserMailTarget?>(new UserMailTarget(labUserId, "new.user", "new.user@lab.com", true, ["AR Workbench - AR Agent"], [2], ["InHealth"]));
+            Task.FromResult<UserMailTarget?>(new UserMailTarget(labUserId, "new.user", "new.user@lab.com", true, [TargetRole], [labUserId == CallerId ? CallerLab : 2], ["InHealth"]));
 
         public Task CreateInvitationAsync(int labUserId, string application, string tokenHash, string otpHash, DateTime expiresUtc, string createdBy, CancellationToken ct) =>
             FailCreateInvitation ? throw new InvalidOperationException("Invalid object name 'dbo.UserInvitation'.") : Task.CompletedTask;

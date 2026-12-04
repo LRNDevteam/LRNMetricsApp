@@ -98,7 +98,7 @@
         <div class="row g-3">
             <div class="col-md-6">
                 <label class="form-label">UserName</label>
-                <input class="form-control" name="UserName" value="@Model.UserName" required autocomplete="off" />
+                <input class="form-control" name="UserName" value="@Model.UserName" required autocomplete="off" readonly="@(ViewBag.IsEmailAccount == true)" />
             </div>
             <div class="col-md-3">
                 <label class="form-label">First Name</label>
@@ -110,7 +110,11 @@
             </div>
             <div class="col-md-6">
                 <label class="form-label">Email</label>
-                <input class="form-control" name="Email" value="@Model.Email" />
+                <input class="form-control" name="Email" value="@Model.Email" readonly="@(ViewBag.IsEmailAccount == true)" />
+                @if (ViewBag.IsEmailAccount == true)
+                {
+                    <small class="text-muted">This user signs in with this address, so it cannot be changed.</small>
+                }
             </div>
             <div class="col-md-4">
                 <label class="form-label">Mobile</label>

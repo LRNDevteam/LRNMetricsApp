@@ -39,9 +39,9 @@
                                         <div id="indexCreateUserErrors" class="alert alert-danger d-none"></div>
                                         <div asp-validation-summary="ModelOnly" class="text-danger"></div>
                                         <div class="mb-2">
-                                            <label class="form-label">UserName</label>
-                                            <input class="form-control" asp-for="NewUser.UserName" autocomplete="off" />
-                                            <span asp-validation-for="NewUser.UserName" class="text-danger"></span>
+                                            <label class="form-label">Email <span class="text-danger">*</span></label>
+                                            <input class="form-control" asp-for="NewUser.Email" type="email" required maxlength="100" autocomplete="off" />
+                                            <span asp-validation-for="NewUser.Email" class="text-danger"></span>
                                         </div>
                                         <div class="alert alert-info py-2 small mb-2">
                                             <i class="bi bi-envelope-check me-1"></i>No password here: the user is emailed a one-time password and a link to set their own.
@@ -53,10 +53,6 @@
                                         <div class="mb-2">
                                             <label class="form-label">Last Name</label>
                                             <input class="form-control" asp-for="NewUser.LastName" />
-                                        </div>
-                                        <div class="mb-2">
-                                            <label class="form-label">Email <span class="text-danger">*</span></label>
-                                            <input class="form-control" asp-for="NewUser.Email" type="email" required maxlength="256" />
                                         </div>
                                         <div class="mb-2">
                                             <label class="form-label">Mobile</label>

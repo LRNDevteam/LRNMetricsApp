@@ -32,8 +32,8 @@ public sealed class HybridAuthOptions
 }
 
 /// <summary>
-/// The "LoginCode" section: the one-time code emailed on every password sign-in of an external
-/// user. Microsoft sign-ins never get one - Entra already enforces MFA.
+/// The "LoginCode" section: the one-time code emailed on every password sign-in. Microsoft sign-ins
+/// never get one - Entra already enforces MFA.
 /// </summary>
 public sealed class LoginCodeOptions
 {
@@ -45,10 +45,10 @@ public sealed class LoginCodeOptions
     public bool Enabled { get; set; } = true;
 
     /// <summary>
-    /// ArWorkbench (default): password users who hold an "AR Workbench - ..." role - the external
-    /// AR Workbench users. AllLocal: every password sign-in, whatever the role.
+    /// AllLocal (default): every password sign-in, whatever the role. ArWorkbench: only password users
+    /// who hold an "AR Workbench - ..." role.
     /// </summary>
-    public string AppliesTo { get; set; } = ArWorkbenchUsers;
+    public string AppliesTo { get; set; } = AllPasswordUsers;
 
     /// <summary>Wait at least this long before "Send a new code".</summary>
     public int ResendSeconds { get; set; } = 60;

@@ -17,7 +17,7 @@ using System.Security.Claims;
 namespace LabMetricsDashboard.Controllers;
 
 /// <summary>
-/// Two ways in, one way out: the username/password form and "Sign in with Microsoft" (Entra ID,
+/// Two ways in, one way out: the email/password form (plus a code emailed at each sign-in) and "Sign in with Microsoft" (Entra ID,
 /// MFA enforced by Entra) both end in <see cref="CompleteSignInAsync"/>, which issues the same auth
 /// cookie with the same claims - so the AR Workbench, AuthToken and LRN.ReportsApi see no difference.
 /// </summary>
@@ -169,8 +169,8 @@ public class AccountController : Controller
                     .Select(c => c.Value)));
 
             TempData["LoginError"] =
-                "Your account does not have access to that page. Its role has no menus assigned - "
-                + "ask an administrator to map menus to it under Admin > Role Menu Mapping.";
+                "Your account does not have access to that page. Ask an administrator to map it to "
+                + "your role under Admin > Role Menu Mapping.";
         }
 
         // Set by the OpenID Connect handler's OnRemoteFailure (cancelled, MFA not completed ...).
@@ -180,7 +180,7 @@ public class AccountController : Controller
         return View(new LoginViewModel());
     }
 
-    // ── Local: username + password ──────────────────────────────────────────────────────
+    // ── Local: email address (or an older username) + password ──────────────────────────────────────────────────────
     [HttpPost]
     [ValidateAntiForgeryToken]
     [EnableRateLimiting("login")]
@@ -191,7 +191,7 @@ public class AccountController : Controller
         if (!ModelState.IsValid) return View(model);
 
         var login = model.UserName.Trim();
-        const string invalid = "Invalid username or password.";
+        const string invalid = "Invalid email address or password.";
 
         var lockoutKey = LoginLockoutKey(login);
         if (_cache.TryGetValue<DateTimeOffset>(lockoutKey, out var lockedUntil) && lockedUntil > DateTimeOffset.UtcNow)
@@ -200,7 +200,7 @@ public class AccountController : Controller
             return View(model);
         }
 
-        var user = await _repo.GetUserByUserNameAsync(login);
+        var user = await _repo.GetUserByLoginAsync(login);
 
         // Organization accounts (switch on once every staff member is linked to Microsoft).
         if (_hybrid.EnableMicrosoftLogin && _hybrid.BlockOrganizationLocalLogin
@@ -250,7 +250,7 @@ public class AccountController : Controller
 
         ClearFailedLogin(login);
 
-        // External users: the password alone is not enough - a new code is emailed on every sign-in.
+        // The password alone is not enough - a new code is emailed on every sign-in.
         if (await RequiresLoginCodeAsync(user))
         {
             var sent = await _userMail.SendLoginCodeAsync(user.LabUserID, RemoteIp, HttpContext.RequestAborted);
@@ -273,14 +273,14 @@ public class AccountController : Controller
         return await CompleteSignInAsync(user, LrnAuth.LocalProvider, login, returnUrl);
     }
 
-    // ── Step 2 for external users: the one-time code emailed at each sign-in ─────────────
+    // ── Step 2: the one-time code emailed at each sign-in ─────────────
     // Between the two steps nothing is signed in: a data-protected cookie remembers who passed the
     // password and which code was sent. The code is checked against dbo.UserLoginOtp (5 tries).
 
     private sealed record PendingLoginCode(int LabUserId, long ChallengeId, Guid Stamp, string? MaskedEmail, string? ReturnUrl,
         long IssuedUnix, long StartedUnixOrZero);
 
-    /// <summary>Password users who hold an AR Workbench role (or every password user, per LoginCode:AppliesTo).</summary>
+    /// <summary>Every password user, or only those who hold an AR Workbench role (LoginCode:AppliesTo).</summary>
     private async Task<bool> RequiresLoginCodeAsync(LabUser user)
     {
         if (!_codeOptions.Enabled || user.IsEntra) return false;
@@ -332,7 +332,7 @@ public class AccountController : Controller
     private IActionResult PendingExpired()
     {
         ClearPendingCode();
-        TempData["LoginError"] = "Your sign-in timed out. Enter your username and password again to get a new code.";
+        TempData["LoginError"] = "Your sign-in timed out. Enter your email address and password again to get a new code.";
         return RedirectToAction(nameof(Login));
     }
 

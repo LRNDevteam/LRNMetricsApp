@@ -15,6 +15,12 @@ public interface IUserManagementRepository
     Task<IEnumerable<Role>> GetAllRolesAsync();
     Task<LabUser?> GetUserByIdAsync(int labUserId);
     Task<LabUser?> GetUserByUserNameAsync(string userName);
+
+    /// <summary>
+    /// The sign-in lookup: by username, else by email address when exactly one active user has it
+    /// (accounts created before the username was the email address).
+    /// </summary>
+    Task<LabUser?> GetUserByLoginAsync(string login);
     Task UpdateUserAsync(LabUser user, string? passwordHash = null);
     Task<IEnumerable<UserRole>> GetUserRolesAsync(int labUserId);
     Task<IEnumerable<UserLab>> GetUserLabsAsync(int labUserId);

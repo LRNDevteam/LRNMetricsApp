@@ -601,7 +601,7 @@ builder.Services.Configure<HybridAuthOptions>(o =>
     o.RevalidateMinutes = hybridAuth.RevalidateMinutes;
 });
 builder.Services.AddScoped<LrnSignInService>();
-// Emailed one-time code on every password sign-in of an external AR Workbench user (LoginCode section).
+// Emailed one-time code on every password sign-in (LoginCode section).
 builder.Services.Configure<LoginCodeOptions>(builder.Configuration.GetSection(LoginCodeOptions.Section));
 builder.Services.AddScoped<ILoginCodeRepository, SqlLoginCodeRepository>();
 // First-login password page for users invited from AR Workbench User Management.

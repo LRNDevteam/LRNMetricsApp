@@ -2,9 +2,11 @@ using LabMetricsDashboard.Filters;
 using LabMetricsDashboard.Models;
 using LabMetricsDashboard.Models.Menu;
 using LabMetricsDashboard.Services;
+using LabMetricsDashboard.Services.Security;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.Options;
 using System.Security.Claims;
 
 namespace LabMetricsDashboard.Controllers;
@@ -17,10 +19,11 @@ public class AdminController : Controller
     private readonly IMenuApiClient _menuApi;
     private readonly IMenuService _menuService;
     private readonly IUserMailApiClient _userMail;
+    private readonly HybridAuthOptions _hybrid;
     private readonly LabActivationService? _labActivation;
 
     public AdminController(IUserManagementRepository repo, IPasswordHasher hasher,
-        IMenuApiClient menuApi, IMenuService menuService, IUserMailApiClient userMail,
+        IMenuApiClient menuApi, IMenuService menuService, IUserMailApiClient userMail, IOptions<HybridAuthOptions> hybrid,
         LabActivationService? labActivation = null)
     {
         _repo = repo;
@@ -28,6 +31,7 @@ public class AdminController : Controller
         _menuApi = menuApi;
         _menuService = menuService;
         _userMail = userMail;
+        _hybrid = hybrid.Value;
         _labActivation = labActivation;
     }
 
@@ -49,7 +53,7 @@ public class AdminController : Controller
             : "That lab is inactive. Enable it under Admin > Manage Labs before assigning users to it.";
     }
 
-    // Same rule as LRN.ReportsApi ArWorkbenchUserRules.ValidateEmail. Several users may share an address.
+    // Same rule as LRN.ReportsApi ArWorkbenchUserRules.ValidateEmail.
     private static string? ValidateInviteEmail(string? email)
     {
         var value = email?.Trim() ?? string.Empty;
@@ -62,6 +66,44 @@ public class AdminController : Controller
         }
         catch (FormatException) { return "Enter a valid email address."; }
         return null;
+    }
+
+    // A new user's email address is also their username, so it must be valid as both (same rule as
+    // LRN.ReportsApi ArWorkbenchUserRules.ValidateAccountEmail).
+    private static string? ValidateNewUserEmail(string? email)
+    {
+        if (ValidateInviteEmail(email) is { } error) return error;
+        var value = email!.Trim();
+        if (value.Length > 100) return "The email address is the username, so it must be 100 characters or fewer.";
+        return value.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '@' or '-')
+            ? null
+            : "The email address is the username, so it can use letters, numbers and . _ @ - only.";
+    }
+
+    /// <summary>
+    /// The same two kinds of account as the AR Workbench, chosen by the email domain. Organization
+    /// address: signs in with Microsoft (MFA), no password or invitation. Any other address: password
+    /// set from the invitation, then a code emailed at every sign-in. While Microsoft sign-in is off,
+    /// everyone is the second kind.
+    /// </summary>
+    private void PrepareNewUser(LabUser user)
+    {
+        user.Email = user.Email.Trim().ToLowerInvariant();
+        user.UserName = user.Email;
+        user.PasswordHash = string.Empty;   // stored as NULL; the user sets it from the invitation
+        var organization = _hybrid.IsOrganizationEmail(user.Email);
+        user.AuthProvider = organization && _hybrid.EnableMicrosoftLogin ? LrnAuth.EntraProvider : LrnAuth.LocalProvider;
+        user.IsExternalUser = !organization;
+        user.CreatedBy = User?.Identity?.Name ?? string.Empty;
+    }
+
+    /// <summary>Invites a new password user. EmailSent is null for a Microsoft account, which needs no invitation.</summary>
+    private async Task<(bool? EmailSent, string Message)> InviteNewUserAsync(int id, LabUser user)
+    {
+        if (user.IsEntra)
+            return (null, $"User '{user.UserName}' created. They use \"Sign in with Microsoft\" with that address, so no password or invitation is needed.");
+        var invite = await _userMail.SendInvitationAsync(id, isResend: false, HttpContext.RequestAborted);
+        return (invite.EmailSent, InviteMessage(user.UserName, user.Email, invite));
     }
 
     // ── Who may change whom ──────────────────────────────────────────────────────────────
@@ -396,9 +438,7 @@ public class AdminController : Controller
         }
 
         var user = vm.NewUser;
-        if (user == null || string.IsNullOrWhiteSpace(user.UserName))
-            errors.Add("UserName is required");
-        if (ValidateInviteEmail(user?.Email) is { } emailError)
+        if (ValidateNewUserEmail(user?.Email) is { } emailError)
             errors.Add(emailError);
 
         if (errors.Count > 0) return BadRequest(new { success = false, errors });
@@ -406,16 +446,10 @@ public class AdminController : Controller
         await CreateUserGate.WaitAsync();
         try
         {
-            user ??= new LabUser();
-            user.UserName = user.UserName.Trim();
-            if (await _repo.GetUserByUserNameAsync(user.UserName) != null)
-                return Conflict(new { success = false, errors = new[] { $"UserName '{user.UserName}' already exists" } });
-            if (await _repo.IsEmailInUseAsync(user.Email))
+            if (await _repo.IsEmailInUseAsync(user!.Email))
                 return Conflict(new { success = false, errors = new[] { EmailInUseMessage(user.Email) } });
 
-            user.Email = user.Email.Trim();
-            user.PasswordHash = string.Empty;   // stored as NULL; the user sets it from the invitation
-            user.CreatedBy = User?.Identity?.Name ?? string.Empty;
+            PrepareNewUser(user);
             var id = await _repo.CreateUserAsync(user);
 
             if (vm.NewUserRoleId.HasValue && vm.NewUserRoleId.Value > 0)
@@ -425,8 +459,8 @@ public class AdminController : Controller
                 await _repo.AssignUserLabAsync(new UserLab { LabUserID = id, LabId = labId });
 
             // After the role and labs exist, so the email lists them.
-            var invite = await _userMail.SendInvitationAsync(id, isResend: false, HttpContext.RequestAborted);
-            return Json(new { success = true, id, emailSent = invite.EmailSent, message = InviteMessage(user.UserName, user.Email, invite) });
+            var (emailSent, message) = await InviteNewUserAsync(id, user);
+            return Json(new { success = true, id, emailSent, message });
         }
         finally
         {
@@ -570,11 +604,8 @@ public class AdminController : Controller
         try
         {
             var user = vm.NewUser;
-            user.UserName = user.UserName.Trim();
-            var emailError = ValidateInviteEmail(user.Email);
+            var emailError = ValidateNewUserEmail(user.Email);
             if (emailError != null) ModelState.AddModelError("NewUser.Email", emailError);
-            if (await _repo.GetUserByUserNameAsync(user.UserName) != null)
-                ModelState.AddModelError("NewUser.UserName", $"UserName '{user.UserName}' already exists");
             if (emailError == null && await _repo.IsEmailInUseAsync(user.Email))
                 ModelState.AddModelError("NewUser.Email", EmailInUseMessage(user.Email));
             if (!ModelState.IsValid)
@@ -585,9 +616,7 @@ public class AdminController : Controller
                 ViewData["OpenCreateUserModal"] = true;
                 return View("ListUsers", vm);
             }
-            user.Email = user.Email.Trim();
-            user.PasswordHash = string.Empty;   // stored as NULL; the user sets it from the invitation
-            user.CreatedBy = User?.Identity?.Name ?? string.Empty;
+            PrepareNewUser(user);
             var id = await _repo.CreateUserAsync(user);
 
             if (vm.NewUserRoleId.HasValue && vm.NewUserRoleId.Value > 0)
@@ -596,9 +625,9 @@ public class AdminController : Controller
             foreach (var labId in GetSelectedLabIds(vm))
                 await _repo.AssignUserLabAsync(new UserLab { LabUserID = id, LabId = labId });
 
-            var invite = await _userMail.SendInvitationAsync(id, isResend: false, HttpContext.RequestAborted);
-            TempData["AdminNotice"] = InviteMessage(user.UserName, user.Email, invite);
-            TempData["AdminNoticeKind"] = invite.EmailSent ? "success" : "warning";
+            var (emailSent, message) = await InviteNewUserAsync(id, user);
+            TempData["AdminNotice"] = message;
+            TempData["AdminNoticeKind"] = emailSent == false ? "warning" : "success";
             return RedirectToAction("ListUsers");
         }
         finally
@@ -626,6 +655,7 @@ public class AdminController : Controller
         // A Microsoft account has no password to set: it signs in with Microsoft.
         ViewBag.CanSetPassword = CanSetPasswords && !user.IsEntra;
         ViewBag.IsMicrosoftAccount = user.IsEntra;
+        ViewBag.IsEmailAccount = IsEmailAccount(user);
         return View(user);
     }
 
@@ -686,8 +716,7 @@ public class AdminController : Controller
         // One account per email address, for every role. A user whose username is their email
         // address (AR Workbench Microsoft / external accounts) keeps that email.
         var newEmail = (user.Email ?? string.Empty).Trim();
-        if (existing.UserName.Contains('@') && !string.Equals(newEmail, existing.UserName.Trim(), StringComparison.OrdinalIgnoreCase)
-            && string.Equals((existing.Email ?? string.Empty).Trim(), existing.UserName.Trim(), StringComparison.OrdinalIgnoreCase))
+        if (IsEmailAccount(existing) && !string.Equals(newEmail, existing.UserName.Trim(), StringComparison.OrdinalIgnoreCase))
         {
             TempData["AdminError"] = $"{existing.UserName} signs in with their email address, so the email cannot be changed.";
             return RedirectToAction("Edit", new { id = user.LabUserID });
@@ -700,7 +729,18 @@ public class AdminController : Controller
         }
         user.Email = newEmail;
 
-        existing.UserName = user.UserName;
+        // The username is a sign-in identity: an email-address username is fixed, and no username may
+        // be another user's username or email address.
+        var newUserName = (user.UserName ?? string.Empty).Trim();
+        if (newUserName.Length == 0 || IsEmailAccount(existing)) newUserName = existing.UserName;
+        if (!string.Equals(newUserName, existing.UserName, StringComparison.OrdinalIgnoreCase)
+            && await _repo.IsEmailInUseAsync(newUserName, existing.LabUserID))
+        {
+            TempData["AdminError"] = $"'{newUserName}' is already used by another user.";
+            return RedirectToAction("Edit", new { id = user.LabUserID });
+        }
+
+        existing.UserName = newUserName;
         existing.FirstName = user.FirstName;
         existing.LastName = user.LastName;
         existing.Email = user.Email;
@@ -760,6 +800,10 @@ public class AdminController : Controller
 
         return RedirectToAction(nameof(ListUsers));
     }
+
+    /// <summary>The username is the user's own email address.</summary>
+    private static bool IsEmailAccount(LabUser user) => user.UserName.Contains('@')
+        && string.Equals((user.Email ?? string.Empty).Trim(), user.UserName.Trim(), StringComparison.OrdinalIgnoreCase);
 
     private static string EmailInUseMessage(string? email) =>
         $"The email address '{email?.Trim()}' is already used by another user. Each user needs their own email address.";

@@ -84,40 +84,32 @@
       <h6 class="text-muted mb-3">Account</h6>
       <div class="row g-3 mb-3">
         <div class="col-12">
-          <label class="form-label">UserName <span class="text-danger">*</span></label>
+          <label class="form-label" for="createUserEmail">Email Address <span class="text-danger">*</span></label>
           <div class="input-group">
-            <input id="createUserUserName" class="form-control smooth" name="NewUser.UserName" placeholder="e.g. john.doe" required autocomplete="off" autocapitalize="none" spellcheck="false" />
-            <span class="input-group-text bg-transparent"><i class="bi bi-at"></i></span>
-            <div class="invalid-feedback" id="createUserUserNameFeedback"></div>
+            <input id="createUserEmail" class="form-control smooth" name="NewUser.Email" placeholder="user@example.com" type="email" required maxlength="100" autocomplete="off" autocapitalize="none" spellcheck="false" />
+            <span class="input-group-text bg-transparent"><i class="bi bi-envelope"></i></span>
+            <div class="invalid-feedback" id="createUserEmailFeedback"></div>
           </div>
+          @Html.ValidationMessageFor(m => m.NewUser.Email, "", new { @class = "text-danger small" })
+          <small class="text-muted">The user signs in with this address. Each user needs their own.</small>
         </div>
       </div>
 
       <div class="alert alert-info py-2 small mb-3">
         <i class="bi bi-envelope-check me-1"></i>
-        No password is set here. The user is emailed a one-time password and a link to create their own password.
+        No password is set here. The user is emailed a one-time password and a link to create their own password, then a new code at every sign-in. Lab Revenue Navigator addresses use Sign in with Microsoft instead.
       </div>
 
       <div class="row g-3 mb-3">
-        <div class="col-md-3">
+        <div class="col-md-4">
           <label class="form-label">First Name</label>
           <input class="form-control smooth" name="NewUser.FirstName" placeholder="First name" />
         </div>
-        <div class="col-md-3">
+        <div class="col-md-4">
           <label class="form-label">Last Name</label>
           <input class="form-control smooth" name="NewUser.LastName" placeholder="Last name" />
         </div>
-        <div class="col-md-3">
-          <label class="form-label">Email Address <span class="text-danger">*</span></label>
-          <div class="input-group">
-            <input id="createUserEmail" class="form-control smooth" name="NewUser.Email" placeholder="user@example.com" type="email" required maxlength="256" />
-            <span class="input-group-text bg-transparent"><i class="bi bi-envelope"></i></span>
-            <div class="invalid-feedback" id="createUserEmailFeedback"></div>
-          </div>
-          @Html.ValidationMessageFor(m => m.NewUser.Email, "", new { @class = "text-danger small" })
-          <small class="text-muted">The invitation with the first-login link is sent here</small>
-        </div>
-        <div class="col-md-3">
+        <div class="col-md-4">
           <label class="form-label">Mobile Number</label>
           <div class="input-group">
             <input id="createUserMobile" class="form-control smooth" name="NewUser.Mobile" placeholder="+1 (000) 000-0000" />

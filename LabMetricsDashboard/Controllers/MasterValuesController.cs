@@ -12,17 +12,20 @@ public sealed class MasterValuesController : Controller
     private readonly IMasterProcessorRerunRepository _rerun;
     private readonly IDenialDatabaseRerunRepository _denialRerun;
     private readonly ILogger<MasterValuesController> _logger;
+    private readonly IMenuService _menuService;
 
     public MasterValuesController(
         IMasterValuesApiClient api,
         IMasterProcessorRerunRepository rerun,
         IDenialDatabaseRerunRepository denialRerun,
-        ILogger<MasterValuesController> logger)
+        ILogger<MasterValuesController> logger,
+        IMenuService menuService)
     {
         _api = api;
         _rerun = rerun;
         _denialRerun = denialRerun;
         _logger = logger;
+        _menuService = menuService;
     }
 
     // ── Payer Master roles (Requirements Spec §2) ─────────────────────────────
@@ -522,12 +525,19 @@ public sealed class MasterValuesController : Controller
     }
 
     // ── Report Audit Log: every report run's status by Run ID, plus that run's error log ──
-    // Read-only screen; anyone with a Master Values screen may view it and download the logs.
+    // Read-only screen; anyone with a Master Values screen may view it and download the logs, and so
+    // may any other role (e.g. Lab Admin) an administrator maps to the page in Role Menu Mapping.
+    // The page's data calls are not menu items, so they repeat the same check here; the Reports
+    // API applies it again (ReportAuditLogController).
+
+    private async Task<bool> CanViewReportAuditAsync(CancellationToken ct) =>
+        HasAnyMasterAccess
+        || await _menuService.CanAccessAsync(User, null, "MasterValues", nameof(ReportAuditLog), ct);
 
     [HttpGet]
-    public IActionResult ReportAuditLog()
+    public async Task<IActionResult> ReportAuditLog(CancellationToken ct)
     {
-        if (!HasAnyMasterAccess) return Forbid();
+        if (!await CanViewReportAuditAsync(ct)) return Forbid();
         ViewData["PageLabel"] = "Report Audit Log";
 
         // CanWrite drives the re-run control only. Everything else on this screen is read-only for
@@ -543,7 +553,7 @@ public sealed class MasterValuesController : Controller
     [HttpGet]
     public async Task<IActionResult> ReportAuditRuns(CancellationToken ct)
     {
-        if (!HasAnyMasterAccess) return Forbid();
+        if (!await CanViewReportAuditAsync(ct)) return Forbid();
         try { return Content(await _api.GetReportAuditRawAsync("runs", Request.Query, ct), "application/json"); }
         catch (InvalidOperationException ex) { return BadRequest(ErrorPayload(ex.Message)); }
     }
@@ -551,7 +561,7 @@ public sealed class MasterValuesController : Controller
     [HttpGet]
     public async Task<IActionResult> ReportAuditLogs(CancellationToken ct)
     {
-        if (!HasAnyMasterAccess) return Forbid();
+        if (!await CanViewReportAuditAsync(ct)) return Forbid();
         try { return Content(await _api.GetReportAuditRawAsync("logs", Request.Query, ct), "application/json"); }
         catch (InvalidOperationException ex) { return BadRequest(ErrorPayload(ex.Message)); }
     }
@@ -559,7 +569,7 @@ public sealed class MasterValuesController : Controller
     [HttpGet]
     public async Task<IActionResult> ReportAuditLogsExport(CancellationToken ct)
     {
-        if (!HasAnyMasterAccess) return Forbid();
+        if (!await CanViewReportAuditAsync(ct)) return Forbid();
         try
         {
             var result = await _api.ExportReportAuditLogsAsync(Request.Query, ct);

@@ -16,7 +16,7 @@ public static class EmailTypes
     public const string DenialWorkflowSupport = "DenialWorkflowSupport";
     public const string DenialWorkflowNotification = "DenialWorkflowNotification";
     public const string PayerMasterNotification = "PayerMasterNotification";
-    /// <summary>The one-time sign-in code an external user gets on every sign-in.</summary>
+    /// <summary>The one-time sign-in code emailed on every password sign-in.</summary>
     public const string LoginCode = "LoginCode";
 }
 
