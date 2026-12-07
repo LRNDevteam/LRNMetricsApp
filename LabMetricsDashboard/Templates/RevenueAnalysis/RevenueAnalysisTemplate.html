@@ -943,23 +943,25 @@ body{background:var(--mist);}
     </div>
 
     <div id="otype-view">
-      <div class="grid-2">
-        <div class="panel">
-          <div class="panel-head"><div class="panel-head-left">
-            <div class="eyebrow">Revenue by Service Line</div>
-            <h3>Billed charges and payments by panel</h3>
-            <div class="hint" id="otype-chart-hint"></div>
-          </div></div>
-          <div class="chart-box h-260"><canvas id="chart-otype-top"></canvas></div>
+      <div class="panel">
+        <div class="panel-head"><div class="panel-head-left">
+          <div class="eyebrow">Panel Comparison</div>
+          <h3>Claims, billed charges and payments by panel</h3>
+          <div class="hint" id="otype-chart-hint"></div>
+          <div class="hint" id="otype-topn-note"></div>
         </div>
-        <div class="panel">
-          <div class="panel-head"><div class="panel-head-left">
-            <div class="eyebrow">Bill Type</div>
-            <h3>How claims are billed</h3>
-            <div class="hint">Derived from each claim — whether insurance, the patient, or both carry the charge.</div>
-          </div></div>
-          <div class="chart-box h-260"><canvas id="chart-bm"></canvas></div>
-        </div>
+        <div class="chip-toggle topn-toggle" id="otype-topn" role="group" aria-label="Number of panels shown">
+          <button data-n="10" class="active">Top 10</button><button data-n="20">Top 20</button><button data-n="30">Top 30</button>
+        </div></div>
+        <div class="chart-box hbar-auto"><canvas id="chart-otype-top"></canvas></div>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><div class="panel-head-left">
+          <div class="eyebrow">Bill Type</div>
+          <h3>How claims are billed</h3>
+          <div class="hint">Derived from each claim — whether insurance, the patient, or both carry the charge.</div>
+        </div></div>
+        <div class="chart-box h-260"><canvas id="chart-bm"></canvas></div>
       </div>
 
       <div class="panel">
@@ -1501,7 +1503,7 @@ body{background:var(--mist);}
   <section class="page-section" id="sec-provider">
     <div class="callout teal">
       <svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.6"/><path d="M12 8v5M12 16h.01" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-      <div>View the page by <b>clinic</b> or <b>referring provider</b> with the toggle below. Everything is built from the CPT lines: the clinic is the same on every line of a claim, while the referring provider is read from each line, so a claim's dollars follow the provider recorded on each of its lines. Claim counts, collections, denials and open AR use the claims each clinic or provider has lines on; modifier and zero-paid figures come from the lines themselves. The sales rep(s) behind each clinic are listed next to its name in the directory.</div>
+      <div>View the page by <b>clinic</b> or <b>referring provider</b> with the toggle below. Everything is built from the CPT lines: the clinic is the same on every line of a claim, while the referring provider is read from each line, so a claim's dollars follow the provider recorded on each of its lines. Claim counts, collections, denials and open AR use the claims each clinic or provider has lines on; modifier and zero-paid figures come from the lines themselves. The sales rep(s) behind each clinic are listed next to its name in the directory. Only assigned clinics and referring providers are shown: claims with no clinic or no referral are left out of this page.</div>
     </div>
 
     <div class="panel" style="padding:16px 20px;">
@@ -2877,6 +2879,38 @@ function computeOtypeLines(idx){
   return {ots: ots.sort((a,b)=>b.billed-a.billed), combos};
 }
 
+/* Panel comparison chart: the claim-level Panel Name, one row per panel —
+   SELECT PanelName, COUNT(DISTINCT ClaimID) FROM ClaimLevelData GROUP BY PanelName —
+   plus each panel's claim-level billed charges and payments. */
+let OTYPE_CHART = [];
+function computeClaimPanels(idx){
+  const m = new Map();
+  for (const i of idx){
+    const pn = g('otype', i);
+    let a = m.get(pn); if (!a){ a = {name:pn, claims:0, billed:0, paid:0}; m.set(pn, a); }
+    a.claims++; a.billed += FIN.ch[i]; a.paid += FIN.tp[i];
+  }
+  return [...m.values()].sort((a,b)=>b.claims-a.claims || b.billed-a.billed);
+}
+function renderOtypeChart(){
+  const all = OTYPE_CHART, top = takeTop(all, topN('otype-topn', 10));
+  topNNote('otype-topn-note', top.length, all.length, 'panels on the Claim Level data');
+  sizeHbar('chart-otype-top', top.length, 34, 280);
+  safeNewChart(document.getElementById('chart-otype-top'), {
+    type:'bar',
+    data:{ labels: top.map(c=>`${c.name} · ${fmtInt(c.claims)} claims`), datasets:[
+      {label:'Billed', data: top.map(c=>c.billed), backgroundColor:COLORS.teal, borderRadius:4, maxBarThickness:14, categoryPercentage:0.8, barPercentage:0.9},
+      {label:'Payments', data: top.map(c=>c.paid), backgroundColor:COLORS.amber, borderRadius:4, maxBarThickness:14, categoryPercentage:0.8, barPercentage:0.9},
+    ]},
+    options:(()=>{ const op = hbarOpts(v=>fmtDollar(v), c=>''); op.scales.x.min = 0;
+      op.plugins = {legend:{position:'top', align:'end'}, tooltip:{callbacks:{
+        title:it=>it.length ? top[it[0].dataIndex].name : '',
+        afterTitle:it=>it.length ? `${fmtInt(top[it[0].dataIndex].claims)} distinct claims` : '',
+        label:c=>{ const p = top[c.dataIndex]; return ` ${c.dataset.label}: ${fmtMoneyFull(c.parsed.x)}${c.datasetIndex>0 && p.billed ? ` (${fmtPct(p.paid/p.billed)} of billed)` : ''}`; }}}};
+      return op; })()
+  });
+}
+
 function buildService(){
   const bms = DATA.bms, o = DATA.overview;
   const OL = computeOtypeLines(SCOPE), ot = OL.ots, combos = OL.combos;
@@ -2891,16 +2925,10 @@ function buildService(){
     kpiCard({label:'Scorecards', value:fmtInt(combos.length), sub:'Panel × bill type pairs with 5+ claims', icon:'user', badge:'amber'}),
   ].join('');
 
-  const top = charged;
-  document.getElementById('otype-chart-hint').textContent = 'Each CPT line is counted under its own panel, so a claim with lines from two panels is split between them.';
-  safeNewChart(document.getElementById('chart-otype-top'), {
-    type:'bar',
-    data:{ labels: top.map(c=>wrapLabel(c.name)), datasets:[
-      {label:'Billed', data: top.map(c=>c.billed), backgroundColor:COLORS.teal, borderRadius:4, maxBarThickness:22},
-      {label:'Payments', data: top.map(c=>c.paid), backgroundColor:COLORS.amber, borderRadius:4, maxBarThickness:22},
-    ]},
-    options:{ ...hbarOpts(v=>fmtDollar(v), c=>` ${c.dataset.label}: ${fmtMoneyFull(c.parsed.x)}`), plugins:{legend:{position:'top', align:'end'}, tooltip:{callbacks:{label:c=>` ${c.dataset.label}: ${fmtMoneyFull(c.parsed.x)} · ${fmtInt(top[c.dataIndex].lines)} lines`}}} }
-  });
+  OTYPE_CHART = computeClaimPanels(SCOPE);
+  document.getElementById('otype-chart-hint').textContent = 'Built from the Claim Level data: each claim counts once, under its own Panel Name (distinct claims per panel), with that claim\'s billed charges and payments. Largest claim count first.';
+  renderOtypeChart();
+  wireTopN('otype-topn', renderOtypeChart);
 
   safeNewChart(document.getElementById('chart-bm'), {
     type:'doughnut',
@@ -3622,7 +3650,11 @@ function buildCpt(){
 let provCtrl = null, provCodeCtrl = null, PROV_DIM = 'bill';
 const provKey = (i,k) => PROV_DIM==='bill' ? g('prov', i) : (LN.rp.d[LN.rp.i[k]] || g('rprov', i));
 const provClaimKey = i => PROV_DIM==='bill' ? g('prov', i) : g('rprov', i);
-const PROV_LABEL = () => PROV_DIM==='bill' ? 'clinic' : 'referring provider';
+/* "(No clinic)" / "(Not assigned)" are the app's fallbacks for a blank Clinic Name or Referring Provider;
+   the lab data may also spell it out ("No Clinic", "No Referral", "None", "N/A", "Unknown"). */
+const UNASSIGNED_PROV = /^\(?\s*(no\s*clinic|no\s*referr\w*|no\s*referring(\s*provider)?|not\s*assigned|unassigned|none|null|unknown|n\/?a)\s*\)?$/i;
+const isAssignedProv = name => !!name && !UNASSIGNED_PROV.test(String(name).trim());
+const PROV_LABEL = () =>PROV_DIM==='bill' ? 'clinic' : 'referring provider';
 function claimHasRendering(i, name){ for (let k=LOFF[i];k<LOFF[i+1];k++) if ((LN.ch[k]||LN.tp[k]||LN.adj[k]||LN.pb[k]||LN.ib[k]) && LN.rp.d[LN.rp.i[k]]===name) return true; return false; }
 
 function computeProviders(idx){
@@ -3640,13 +3672,16 @@ function computeProviders(idx){
     for (let k=LOFF[i];k<LOFF[i+1];k++){
       if (usePost && !inMonthRange(LYM[k], GF.from, GF.to)) continue;
       if (!(LN.ch[k]||LN.tp[k]||LN.adj[k]||LN.pb[k]||LN.ib[k])) continue;
-      const p = provKey(i,k), a = get(p);
+      const bp = g('prov', i), rpn = LN.rp.d[LN.rp.i[k]] || g('rprov', i);
+      // Only assigned clinics / referring providers are shown: in the Clinic view lines with no clinic are
+      // left out, in the Referring view lines with no referral; the cross-check needs both.
+      const p = provKey(i,k); if (!isAssignedProv(p)) continue;
+      const a = get(p);
       a.claims.add(i); a.lines++; a.ch += LN.ch[k]; a.tp += LN.tp[k]; a.adj += LN.adj[k]; a.ib += LN.ib[k]; a.pb += LN.pb[k];
       if (ar===AR.nr){ a.nr.add(i); a.nr_bal += LN.ib[k]; }
       if (openClaim) a.open[ar] = (a.open[ar]||0) + LN.ib[k];
       if (mon) a.monthly.set(mon, (a.monthly.get(mon)||0) + LN.ch[k]);
-      const bp = g('prov', i), rpn = LN.rp.d[LN.rp.i[k]] || g('rprov', i);
-      if (LN.ch[k]>0){ mismatch.tot += LN.ch[k]; if (bp!==rpn){ mismatch.ch += LN.ch[k]; const key = bp+'\u0001'+rpn; mismatch.pairs.set(key, (mismatch.pairs.get(key)||0)+LN.ch[k]); } }
+      if (LN.ch[k]>0 && isAssignedProv(bp) && isAssignedProv(rpn)){ mismatch.tot += LN.ch[k]; if (bp!==rpn){ mismatch.ch += LN.ch[k]; const key = bp+'\u0001'+rpn; mismatch.pairs.set(key, (mismatch.pairs.get(key)||0)+LN.ch[k]); } }
       const code = LN.cpt.d[LN.cpt.i[k]]; if (!code) continue;
       a.cpts.add(code);
       const e = EM.indexOf(code); if (e>=0){ a.em[e] += LN.un[k]; a.emPaid[e] += LN.tp[k]; }
@@ -3661,7 +3696,7 @@ function computeProviders(idx){
   // $0 claims are counted separately only when they have no dollar lines, so Claims + $0 Claims never double-count a claim
   const allClaims = new Set(), allNr = new Set();
   m.forEach(a=>{ a.claims.forEach(i=>allClaims.add(i)); a.nr.forEach(i=>allNr.add(i)); });
-  zeroList.forEach(i=>{ if (allClaims.has(i)) return; const p = provClaimKey(i); zero.set(p, (zero.get(p)||0)+1); });
+  zeroList.forEach(i=>{ if (allClaims.has(i)) return; const p = provClaimKey(i); if (!isAssignedProv(p)) return; zero.set(p, (zero.get(p)||0)+1); });
   zero.forEach((n,p)=>get(p));
   const zeroTotal = [...zero.values()].reduce((s,n)=>s+n,0);
   const out = [];
@@ -3753,7 +3788,7 @@ function buildProvider(){
       <td>${sdViewLink(viewSpec(p), `View claims for ${p.name}`)}</td></tr>`).join('')
       + (()=>{ const T = R.totals, tb = provs.reduce((s,p)=>s+p.billed,0), tp = provs.reduce((s,p)=>s+p.paid,0);
           const rendNote = PROV_DIM==='rend' && T.sumClaims>T.claims ? `<div style="font-size:10.5px;font-weight:500;color:var(--slate-light)" title="A claim can have lines referred by more than one provider, so the provider rows add up to more than the distinct total.">distinct · rows sum ${fmtInt(T.sumClaims)}</div>` : '';
-          return `<tr style="font-weight:700;background:var(--mist)"><td class="left">Total<div style="font-size:10.5px;font-weight:500;color:var(--slate-light)">${fmtInt(T.claims + T.zero)} claims in the selection</div></td><td class="num">${fmtInt(T.claims)}${rendNote}</td><td class="num">${fmtInt(T.zero)}</td><td class="num">${fmtMoneyFull(tb)}</td><td class="num">${fmtMoneyFull(tp)}</td><td class="num">${fmtPct(tb?tp/tb:0)}</td><td class="num">${fmtPct(o.fully_paid_pct)}</td><td class="num">${fmtPct(o.denied_pct)}</td><td class="num">${fmtMoneyFull(provs.reduce((s,p)=>s+p.insurance_balance,0))}</td><td class="num">${fmtInt(T.nr)}<div style="font-size:10.5px;color:var(--slate-light)">${fmtMoneyFull(provs.reduce((s,p)=>s+p.nr_bal,0))}</div></td><td class="num">${fmtMoneyFull(o.billable?o.billed/o.billable:0)}</td><td></td></tr>`; })(); }});
+          return `<tr style="font-weight:700;background:var(--mist)"><td class="left">Total<div style="font-size:10.5px;font-weight:500;color:var(--slate-light)">${fmtInt(T.claims + T.zero)} claims with an assigned ${lbl}</div></td><td class="num">${fmtInt(T.claims)}${rendNote}</td><td class="num">${fmtInt(T.zero)}</td><td class="num">${fmtMoneyFull(tb)}</td><td class="num">${fmtMoneyFull(tp)}</td><td class="num">${fmtPct(tb?tp/tb:0)}</td><td class="num">${fmtPct(o.fully_paid_pct)}</td><td class="num">${fmtPct(o.denied_pct)}</td><td class="num">${fmtMoneyFull(provs.reduce((s,p)=>s+p.insurance_balance,0))}</td><td class="num">${fmtInt(T.nr)}<div style="font-size:10.5px;color:var(--slate-light)">${fmtMoneyFull(provs.reduce((s,p)=>s+p.nr_bal,0))}</div></td><td class="num">${fmtMoneyFull(o.billable?o.billed/o.billable:0)}</td><td></td></tr>`; })(); }});
   wireSortableHeaders('prov-table', provCtrl); provCtrl.render();
   if (document.getElementById('prov-search').value) provCtrl.setSearch(document.getElementById('prov-search').value);
   wireSearch('prov-search', ()=>provCtrl);

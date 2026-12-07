@@ -38,10 +38,42 @@
         try { await action(); } catch (e) { showError(e.message); }
     }
 
+    async function postJson(url, body) {
+        const response = await fetch(url, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                Accept: 'application/json',
+                RequestVerificationToken: page.querySelector('input[name="__RequestVerificationToken"]').value
+            },
+            body: JSON.stringify(body)
+        });
+        if (!(response.headers.get('content-type') || '').includes('json'))
+            throw new Error(response.redirected ? 'You are signed out or no longer have access. Reload the page.' : 'The request failed. Try again.');
+        const result = await response.json();
+        if (!response.ok) {
+            let message = result.message || 'The request failed. Try again.';
+            if (result.modifiedBy) message += ` Last changed by ${result.modifiedBy} on ${when(result.modifiedOn)}.`;
+            if (result.errors && result.errors.length) message += ' ' + result.errors.join(' ');
+            throw new Error(message);
+        }
+        return result;
+    }
+
     // ── Mapping + version history ──────────────────────────────────────────────
+
+    let current = null;   // the loaded mapping
+    let editing = false;
+
+    const isLis = () => $('lm-type').value === 'LIS';
+    const splitAliases = text => text.split('|').map(a => a.trim()).filter(Boolean);
+    // The worker's header comparison: letters and digits only, ignoring case.
+    const norm = v => String(v ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '');
 
     async function loadMapping() {
         const request = ++mappingRequest;
+        current = null;
+        setEditing(false);
         $('lm-fields').innerHTML = emptyRow(5, 'Loading...');
         $('lm-versions').innerHTML = emptyRow(7, 'Loading...');
         $('lm-active').textContent = '';
@@ -57,19 +89,194 @@
         }
         if (request !== mappingRequest) return; // another lab was picked while this one loaded
 
+        current = data;
         $('lm-active').textContent = data.active
             ? `Version ${data.active.versionNo}, saved by ${data.active.createdBy} on ${when(data.active.createdOn)}`
             : 'No active version';
 
-        $('lm-fields').innerHTML = data.fields.map(f => `<tr>
+        renderFields();
+        renderVersions(data.versions);
+    }
+
+    function renderFields() {
+        const fields = current ? current.fields : [];
+        $('lm-fields').innerHTML = fields.map((f, i) => `<tr data-i="${i}">
             <td>${f.sqlColumns.length ? f.sqlColumns.map(esc).join('<br>') : '<span class="text-muted">No column of its own</span>'}</td>
+            ${editing ? `
+            <td><input class="form-control form-control-sm fw-semibold" data-f="header" value="${esc(f.sourceHeader)}" aria-label="Excel column for ${esc(f.key)}" />
+                <div class="small text-muted d-none" data-hint></div><div class="invalid-feedback" data-problem></div></td>
+            <td><input class="form-control form-control-sm" data-f="aliases" value="${esc(f.aliases.join(' | '))}" placeholder="None" aria-label="Also accepted as, for ${esc(f.key)}" /></td>
+            <td><select class="form-select form-select-sm" data-f="dataType" aria-label="Data type of ${esc(f.key)}">${dataTypeOptions(f.dataType)}</select></td>
+            <td class="text-center"><input class="form-check-input" type="checkbox" data-f="required" ${f.required ? 'checked' : ''} aria-label="${esc(f.key)} is required" /></td>`
+            : `
             <td class="fw-semibold">${esc(f.sourceHeader)}</td>
             <td>${f.aliases.map(a => `<span class="badge text-bg-light border me-1">${esc(a)}</span>`).join('')}</td>
             <td>${esc(f.dataType)}</td>
-            <td>${f.required ? 'Yes' : ''}</td></tr>`).join('') || emptyRow(5, 'This mapping has no columns.');
+            <td>${f.required ? 'Yes' : ''}</td>`}</tr>`).join('') || emptyRow(5, 'This mapping has no columns.');
         filterFields();
+        updateEditButtons();
+    }
 
-        renderVersions(data.versions);
+    function dataTypeOptions(selected) {
+        const types = [...current.dataTypes];
+        if (selected && !types.includes(selected)) types.unshift(selected);
+        if (!selected) types.unshift('');
+        return types.map(t => `<option value="${esc(t)}" ${t === selected ? 'selected' : ''}>${esc(t || '(not set)')}</option>`).join('');
+    }
+
+    // ── Editing ────────────────────────────────────────────────────────────────
+
+    function setEditing(on) {
+        editing = on;
+        $('lm-edit-help').classList.toggle('d-none', !on);
+        $('lm-alias-help').classList.toggle('d-none', isLis());
+        $('lm-lab').disabled = $('lm-type').disabled = on;
+        if (current) renderFields(); else updateEditButtons();
+    }
+
+    function updateEditButtons() {
+        const needsApproval = page.dataset.needsApproval === 'true';
+        const blocked = !current || !current.active
+            ? 'There is no active version to edit.'
+            : current.pending && needsApproval
+                ? `Version ${current.pending.versionNo} is waiting for approval, so another change cannot be sent yet.`
+                : '';
+        $('lm-edit').classList.toggle('d-none', editing || !current);
+        $('lm-edit').disabled = !!blocked;
+        $('lm-edit-note').classList.remove('text-danger');
+        $('lm-edit-note').textContent = editing ? '' : blocked
+            || (current && current.pending ? `Version ${current.pending.versionNo} is waiting for approval.` : '');
+        $('lm-cancel').classList.toggle('d-none', !editing);
+        $('lm-review').classList.toggle('d-none', !editing);
+        if (editing) checkEdits();
+    }
+
+    /** The rows the user changed, as the server expects them. */
+    function editedFields() {
+        return [...$('lm-fields').querySelectorAll('tr[data-i]')].map(row => {
+            const f = current.fields[+row.dataset.i];
+            const edit = {
+                key: f.key,
+                sourceHeader: row.querySelector('[data-f="header"]').value.trim(),
+                aliases: splitAliases(row.querySelector('[data-f="aliases"]').value),
+                dataType: row.querySelector('[data-f="dataType"]').value,
+                required: row.querySelector('[data-f="required"]').checked
+            };
+            const changed = edit.sourceHeader !== f.sourceHeader.trim()
+                || edit.aliases.join('|') !== f.aliases.map(a => a.trim()).filter(Boolean).join('|')
+                || edit.dataType !== f.dataType
+                || edit.required !== f.required;
+            return { row, field: f, edit, changed };
+        });
+    }
+
+    /** Mirrors the server's checks so problems show while typing; the server checks again on save. */
+    function checkEdits() {
+        const rows = editedFields();
+        const headersOf = (header, aliases) => [...new Set([header, ...aliases].map(norm).filter(Boolean))];
+        const owners = list => {
+            const map = new Map();
+            list.forEach(({ key, headers }) => headers.forEach(h => map.set(h, [...(map.get(h) || []), key])));
+            return map;
+        };
+        const before = owners(rows.map(r => ({ key: r.field.key, headers: headersOf(r.field.sourceHeader, r.field.aliases) })));
+        const after = owners(rows.map(r => ({
+            key: r.field.key,
+            headers: headersOf(r.edit.sourceHeader, isLis() ? r.edit.aliases : [r.field.sourceHeader, ...r.edit.aliases])
+        })));
+
+        let problems = 0;
+        rows.forEach(({ row, field, edit, changed }) => {
+            let problem = '';
+            if (!edit.sourceHeader) problem = 'The Excel column cannot be blank.';
+            else {
+                const clash = headersOf(edit.sourceHeader, edit.aliases)
+                    .map(h => ({ h, keys: (after.get(h) || []).filter(k => k !== field.key) }))
+                    .find(c => c.keys.length && !((before.get(c.h) || []).length > 1));
+                if (clash) problem = `Already used by ${clash.keys.join(', ')}.`;
+            }
+            const input = row.querySelector('[data-f="header"]');
+            input.classList.toggle('is-invalid', !!problem);
+            row.querySelector('[data-problem]').textContent = problem;
+            if (problem) problems++;
+
+            const renamed = !isLis() && edit.sourceHeader && norm(edit.sourceHeader) !== norm(field.sourceHeader);
+            const hint = row.querySelector('[data-hint]');
+            hint.textContent = renamed ? `Saved as an accepted header; the column keeps the name "${field.sourceHeader}".` : '';
+            hint.classList.toggle('d-none', !renamed);
+            row.classList.toggle('table-warning', changed);
+        });
+
+        const changedCount = rows.filter(r => r.changed).length;
+        $('lm-review').disabled = changedCount === 0 || problems > 0;
+        $('lm-edit-note').textContent = problems ? `${problems} problem(s) to fix`
+            : changedCount ? `${changedCount} column(s) changed` : 'No changes yet';
+        $('lm-edit-note').classList.toggle('text-danger', problems > 0);
+        return rows;
+    }
+
+    function isDirty() {
+        return editing && editedFields().some(r => r.changed);
+    }
+
+    function saveBody(reason) {
+        return {
+            labId: +$('lm-lab').value,
+            schemaType: $('lm-type').value,
+            baseVersionId: current.active.versionId,
+            rowVersion: current.rowVersion,
+            changeReason: reason,
+            fields: editedFields().filter(r => r.changed).map(r => r.edit)
+        };
+    }
+
+    const saveModal = new bootstrap.Modal($('lm-save-modal'));
+
+    async function review() {
+        const result = await postJson(page.dataset.previewUrl, saveBody(''));
+        const list = (items, css, title) => items.length
+            ? `<div class="alert alert-${css} py-2"><b>${title}</b><ul class="mb-0">${items.map(i => `<li>${esc(i)}</li>`).join('')}</ul></div>` : '';
+        $('lm-save-problems').innerHTML = list(result.errors, 'danger', 'These must be fixed before saving:')
+            + list(result.warnings, 'warning', 'Please check:');
+        $('lm-save-changes').innerHTML = result.changes.map(c => `<tr><td>${esc(c.fieldKey)}</td><td>${esc(c.action)}</td><td>${esc(c.propertyName)}</td>
+            <td class="${c.oldValue == null ? '' : 'table-danger'}">${esc(c.oldValue)}</td>
+            <td class="${c.newValue == null ? '' : 'table-success'}">${esc(c.newValue)}</td></tr>`).join('')
+            || emptyRow(5, 'Nothing has changed.');
+        $('lm-save-note').textContent = result.needsApproval
+            ? 'Your change will be saved as a new version and sent to a Super Admin for approval. The current version stays in use until then.'
+            : 'Your change will be saved as a new version and become the active one. The current version is kept in the history.';
+        $('lm-save').disabled = result.errors.length > 0 || result.changes.length === 0;
+        $('lm-reason').classList.remove('is-invalid');
+        saveModal.show();
+    }
+
+    async function save() {
+        const reason = $('lm-reason').value.trim();
+        if (!reason) {
+            $('lm-reason').classList.add('is-invalid');
+            $('lm-reason').focus();
+            return;
+        }
+        $('lm-save').disabled = true;
+        try {
+            const result = await postJson(page.dataset.saveUrl, saveBody(reason));
+            saveModal.hide();
+            $('lm-reason').value = '';
+            await loadMapping();
+            $('lm-saved').textContent = result.status === 'Active'
+                ? `Saved as version ${result.versionNo}. It is now the active version.`
+                : `Saved as version ${result.versionNo} and sent for approval.`;
+            $('lm-saved').classList.remove('d-none');
+        } catch (e) {
+            saveModal.hide();
+            throw e;
+        } finally {
+            $('lm-save').disabled = false;
+        }
+    }
+
+    function confirmDiscard() {
+        return !isDirty() || confirm('Discard your unsaved changes to this mapping?');
     }
 
     function renderVersions(versions) {
@@ -94,7 +301,8 @@
         const rows = [...$('lm-fields').rows].filter(r => r.cells.length > 1);
         let shown = 0;
         rows.forEach(r => {
-            const match = !term || r.textContent.toLowerCase().includes(term);
+            const text = r.textContent + ' ' + [...r.querySelectorAll('input:not([type="checkbox"])')].map(i => i.value).join(' ');
+            const match = !term || text.toLowerCase().includes(term);
             r.classList.toggle('d-none', !match);
             if (match) shown++;
         });
@@ -160,7 +368,16 @@
 
     $('lm-lab').addEventListener('change', () => run(loadMapping));
     $('lm-type').addEventListener('change', () => run(loadMapping));
-    $('lm-search').addEventListener('input', filterFields);
+    $('lm-search').addEventListener('input', () => { filterFields(); if (editing) checkEdits(); });
+
+    $('lm-edit').addEventListener('click', () => { $('lm-saved').classList.add('d-none'); setEditing(true); });
+    $('lm-cancel').addEventListener('click', () => { if (confirmDiscard()) setEditing(false); });
+    $('lm-fields').addEventListener('input', () => { if (editing) checkEdits(); });
+    $('lm-fields').addEventListener('change', () => { if (editing) checkEdits(); });
+    $('lm-review').addEventListener('click', () => run(review));
+    $('lm-save').addEventListener('click', () => run(save));
+    $('lm-reason').addEventListener('input', () => $('lm-reason').classList.remove('is-invalid'));
+    window.addEventListener('beforeunload', e => { if (isDirty()) e.preventDefault(); });
     $('lm-diff').addEventListener('click', () => run(showDiff));
     $('lm-versions').addEventListener('click', e => {
         const button = e.target.closest('[data-view]');

@@ -1345,6 +1345,58 @@ public sealed class MasterFileProcessorWorker : BackgroundService
 
 				await TryMarkSourceRunIngestedAsync(lab, sourceRunId, runCtx.RunId, ingested, ct);
 
+				// STEP 86: Lab-only extra sheet of the master workbook -> its own table. Analyze Pathology's
+				// Production Report carries a "No Response Claim- Date (NNNNN)" sheet beside the claim and
+				// line sheets; it is loaded into dbo.NoResponseClaim in the lab's database. Per lab: only
+				// labs with "NoResponseClaimSheetPrefix" under MasterFileProcessor:Labs run it. Contained
+				// like step 87: the claim and line levels are already committed, so a failure here is a
+				// warning, and a workbook without the sheet is skipped with the table left as it was.
+				var noResponseClaimSheetPrefix = GetLabConfigValue(lab, "NoResponseClaimSheetPrefix");
+				if (!string.IsNullOrWhiteSpace(noResponseClaimSheetPrefix))
+				{
+					stepSeq = 86;
+					var step86 = new StepLogRow
+					{
+						StepSeq = stepSeq,
+						StepName = "Bulk Copy No Response Claim to SQL",
+						StepCategory = "Load",
+						SourceSystem = "Local",
+						StartTimeIST = _processLog.NowIST(),
+						Status = "IN_PROGRESS",
+						PathIn = stagingPath
+					};
+					activeStep = step86;
+					await _processLog.StepStartAsync(runCtx, step86, ct);
+
+					var nrc = await TryImportNoResponseClaimAsync(lab, stagingPath, noResponseClaimSheetPrefix!, runCtx.RunId, ct);
+
+					step86.EndTimeIST = _processLog.NowIST();
+					step86.Status = nrc.Status;
+					step86.RecordsOut = nrc.Rows;
+					step86.ErrorMessage = Truncate(nrc.Message, 780);
+					await _processLog.StepEndAsync(runCtx, step86, ct);
+					activeStep = null;
+
+					_fileLog.Info($"Lab {lab.LabId}: No Response Claim import {nrc.Status}: {nrc.Message}");
+
+					if (nrc.Status == "WARNING")
+					{
+						await _processLog.LogErrorAsync(runCtx, new ErrorLogRow
+						{
+							Severity = "WARNING",
+							StepName = step86.StepName,
+							ErrorCode = "NO_RESPONSE_CLAIM_LOAD_FAILED",
+							ErrorSummary = Truncate(nrc.Message, 780),
+							FileName = selected.Name,
+							FilePath = selected.SharePointPath,
+							RecommendedAction = "Run Database/LRN.MasterFileProcessorWorker/AnalyzePathology/05_AnalyzePathology_Create_NoResponseClaim.sql on the lab database, check the sheet's headers against the lab's NoResponseClaimSchemaJsonPath, then re-run the lab.",
+							OwnerTeam = "LRN",
+							Status = "OPEN"
+						}, ct);
+						runRow.TotalWarnings += 1;
+					}
+				}
+
 				// STEP 87: AR Workbench (Denial Workbench) sync. With this week's line and claim level
 				// rows committed, the workbench copies the latest of both, and every assigned claim
 				// that is not completed or closed whose claim status changed (No Response -> Paid,
@@ -3577,6 +3629,74 @@ message: $"imported; ModeMedian='{modeMedianOutPath}'; {outputUploadResult.Summa
 				$"LIS Summary processing ended with failure for lab {lab.LabName} ({lab.LabId}).", ct, sourceFileName);
 
 			return null;
+		}
+	}
+
+	/// <summary>
+	/// Step 86: loads the lab's "No Response Claim" sheet of the master workbook into its own table
+	/// (default dbo.NoResponseClaim; per lab "NoResponseClaimDestinationTable"), TRUNCATE + bulk copy,
+	/// through the LIMS importer in sheet-prefix mode with the lab's "NoResponseClaimSchemaJsonPath".
+	/// <para>
+	/// The sheet name carries the row count ("No Response Claim- Date (10206)"), so it is found by
+	/// prefix. A workbook without the sheet - an upload, or a week the lab left it out - is SKIPPED
+	/// before anything is truncated, so the table keeps the last week's rows rather than emptying.
+	/// </para>
+	/// </summary>
+	/// <returns>Step status (SUCCESS / SKIPPED / WARNING), rows copied and a one-line message.</returns>
+	private async Task<(string Status, int Rows, string Message)> TryImportNoResponseClaimAsync(
+		LabFileMap lab,
+		string workbookPath,
+		string sheetPrefix,
+		string? runId,
+		CancellationToken ct)
+	{
+		try
+		{
+			var sheetName = LimsMasterBulkImporter.FindSheetNameByPrefix(workbookPath, sheetPrefix);
+			if (sheetName is null)
+				return ("SKIPPED", 0, $"No sheet starting with '{sheetPrefix}' in {Path.GetFileName(workbookPath)}; table left unchanged.");
+
+			var connectionString = ResolveLabConnectionStringOrThrow(lab);
+
+			var schemaPath = GetLabConfigValue(lab, "NoResponseClaimSchemaJsonPath");
+			if (!string.IsNullOrWhiteSpace(schemaPath))
+				schemaPath = ResolvePath(schemaPath);
+
+			var destinationTable = GetLabConfigValue(lab, "NoResponseClaimDestinationTable");
+			if (string.IsNullOrWhiteSpace(destinationTable))
+				destinationTable = "dbo.NoResponseClaim";
+
+			var result = await new LimsMasterBulkImporter(_logger).ImportAsync(new LimsImportRequest
+			{
+				ExcelPath = workbookPath,
+				ConnectionString = connectionString,
+				DestinationTable = destinationTable,
+				SchemaJsonPath = schemaPath,
+				SheetNamePrefix = sheetPrefix,
+				BatchSize = _configuration.GetValue<int?>("MasterFileProcessor:LimsBulkCopyBatchSize") ?? 50000,
+				TruncateBeforeLoad = true,
+				DisableNonClusteredIndexesDuringLoad = true,
+				DisableTriggersDuringLoad = true,
+				CreatedOn = DateTime.Now,
+				LabId = lab.LabId,
+				LabName = lab.LabName,
+				RunId = runId,
+				CaptureAdditionalFields = true
+			}, ct);
+
+			var message = $"Sheet='{result.SheetName}', RowsRead={result.TotalRowsRead}, RowsCopied={result.TotalRowsCopied}, Table={result.DestinationTable}.";
+			if (result.AdditionalFieldNames.Count > 0)
+				message += $" Not in schema, stored in AdditionalFields: [{string.Join("; ", result.AdditionalFieldNames)}].";
+
+			_logger.LogInformation("Lab {LabId}: No Response Claim import completed. {Message}", lab.LabId, message);
+			return ("SUCCESS", result.TotalRowsCopied, message);
+		}
+		// Contained, except a load aimed at another lab's database: that fails the run (MF-05).
+		catch (Exception ex) when (ex is not LabRoutingException and not OperationCanceledException)
+		{
+			_logger.LogError(ex, "Lab {LabId}: No Response Claim import failed for {Path}", lab.LabId, workbookPath);
+			_fileLog.Error($"Lab {lab.LabId}: No Response Claim import failed for {workbookPath}", ex);
+			return ("WARNING", 0, $"No Response Claim import failed: {ex.Message}");
 		}
 	}
 

@@ -17,21 +17,28 @@ namespace LabMetricsDashboard.Controllers;
 public sealed class LabMappingController : Controller
 {
     private const int MaxExportRows = 100_000;
-    private const string SetupMissing = "The Lab Mapping tables are not installed. Run the scripts in Database/LabMetricsDashboard/LabMappingManager on LRNMaster.";
+    private const string SetupMissing = "The Lab Mapping tables are not installed. Run Database/LabMetricsDashboard/LabMappingManager/LabMapping_INSTALL_ALL.sql on LRNMaster.";
+
+    private const int MaxReasonLength = 1000;
 
     private readonly ILabMappingRepository _repo;
     private readonly LabMappingAccessService _access;
     private readonly LabMappingTargetResolver _targets;
     private readonly ILogger<LabMappingController> _logger;
+    private readonly bool _requireApproval;
 
     public LabMappingController(ILabMappingRepository repo, LabMappingAccessService access, LabMappingTargetResolver targets,
-        ILogger<LabMappingController> logger)
+        ILogger<LabMappingController> logger, IConfiguration configuration)
     {
         _repo = repo;
         _access = access;
         _targets = targets;
         _logger = logger;
+        _requireApproval = configuration.GetValue("MappingManager:RequireApproval", true);
     }
+
+    /// <summary>A full admin's save applies at once; a Lab Admin's waits for approval unless that is switched off.</summary>
+    private bool SavesNeedApproval => _requireApproval && !MenuAccessFilter.IsFullAdmin(User);
 
     [HttpGet]
     public async Task<IActionResult> Index(CancellationToken ct)
@@ -40,7 +47,7 @@ public sealed class LabMappingController : Controller
         {
             var allowed = await _access.AllowedLabIdsAsync(User);
             var labs = (await _repo.GetLabsAsync(ct)).Where(l => allowed is null || allowed.Contains(l.LabId)).ToList();
-            return View(new LabMappingPageViewModel { Labs = labs });
+            return View(new LabMappingPageViewModel { Labs = labs, SavesNeedApproval = SavesNeedApproval });
         }
         catch (SqlException ex) when (ex.Number == 208) // Invalid object name: tables not installed
         {
@@ -59,11 +66,16 @@ public sealed class LabMappingController : Controller
         var versions = await _repo.GetVersionsAsync(labId, schemaType, ct);
         var active = versions.FirstOrDefault(v => v.Status == "Active");
         var mapping = active is null ? null : await _repo.GetVersionAsync(active.VersionId, ct);
+        var state = await _repo.GetSchemaStateAsync(labId, schemaType, ct);
 
         return Json(new
         {
             active,
             versions,
+            pending = versions.FirstOrDefault(v => v.Status == "PendingApproval"),
+            // Sent back with a save, so a save from a page that is out of date is refused.
+            rowVersion = state is null ? null : Convert.ToBase64String(state.RowVersion),
+            dataTypes = LabMappingEditor.DataTypes,
             fields = mapping is null
                 ? []
                 : LabMappingDocument.Parse(schemaType, mapping.MappingJson).Fields.Select(f => new
@@ -76,6 +88,93 @@ public sealed class LabMappingController : Controller
                     SqlColumns = _targets.Resolve(labId, schemaType, f)
                 }).ToArray()
         });
+    }
+
+    /// <summary>What a save would change, and whether it may be saved. Saves nothing.</summary>
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> Preview([FromBody] LabMappingSaveDto dto, CancellationToken ct)
+    {
+        var (error, edit) = await PrepareAsync(dto, ct);
+        if (error is not null) return error;
+
+        return Json(new
+        {
+            changes = edit!.Changes,
+            errors = edit.Validation.Errors,
+            warnings = edit.Validation.Warnings,
+            needsApproval = SavesNeedApproval
+        });
+    }
+
+    /// <summary>Saves the edits as a new version: Active at once, or pending a full admin's approval.</summary>
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> Save([FromBody] LabMappingSaveDto dto, CancellationToken ct)
+    {
+        var reason = dto?.ChangeReason?.Trim() ?? "";
+        if (reason.Length == 0) return BadRequest(new { message = "Enter the reason for the change." });
+        if (reason.Length > MaxReasonLength) return BadRequest(new { message = $"The reason can be at most {MaxReasonLength} characters." });
+
+        var (error, edit) = await PrepareAsync(dto, ct);
+        if (error is not null) return error;
+        if (!edit!.Validation.IsValid) return BadRequest(new { message = "Fix the problems listed before saving.", errors = edit.Validation.Errors });
+        if (edit.Changes.Count == 0) return BadRequest(new { message = "Nothing has changed." });
+
+        var status = SavesNeedApproval ? "PendingApproval" : "Active";
+        var user = User.Identity?.Name ?? "unknown";
+        var result = await _repo.SaveVersionAsync(new LabMappingSaveRequest(
+            dto!.LabId, dto.SchemaType, dto.BaseVersionId, edit.RowVersion, edit.Json, status, reason, user,
+            HttpContext.Connection.RemoteIpAddress?.ToString(), Request.Headers.UserAgent.ToString(), edit.Changes), ct);
+
+        switch (result.Outcome)
+        {
+            case LabMappingSaveOutcome.Conflict:
+                _logger.LogWarning("Lab mapping save refused as out of date: lab {LabId} {SchemaType}, base version {BaseVersionId}, by {User}; last changed by {ModifiedBy}.",
+                    dto.LabId, dto.SchemaType, dto.BaseVersionId, user, result.ModifiedBy);
+                return Conflict(new
+                {
+                    message = "This mapping was changed by someone else after you opened it. Reload it and make your change again.",
+                    modifiedBy = result.ModifiedBy,
+                    modifiedOn = result.ModifiedOn
+                });
+            case LabMappingSaveOutcome.PendingExists:
+                return Conflict(new { message = "A change to this mapping is already waiting for approval. It must be approved or rejected first." });
+        }
+
+        _logger.LogInformation("Lab mapping saved: lab {LabId} {SchemaType} version {VersionNo} (id {VersionId}) as {Status}, from version id {BaseVersionId}, {ChangeCount} change(s), by {User}.",
+            dto.LabId, dto.SchemaType, result.VersionNo, result.VersionId, status, dto.BaseVersionId, edit.Changes.Count, user);
+
+        return Json(new { versionId = result.VersionId, versionNo = result.VersionNo, status });
+    }
+
+    private sealed record PreparedEdit(string Json, byte[] RowVersion, IReadOnlyList<LabMappingChange> Changes, LabMappingValidation Validation);
+
+    /// <summary>Checks access and the request, then applies the edits to the version they were made on.</summary>
+    private async Task<(IActionResult? Error, PreparedEdit? Edit)> PrepareAsync(LabMappingSaveDto? dto, CancellationToken ct)
+    {
+        if (dto is null || !LabMappingSchemaTypes.IsValid(dto.SchemaType)) return (BadRequest(new { message = "Unknown schema type." }), null);
+        if (!await _access.CanAccessAsync(User, dto.LabId)) return (Refused(), null);
+
+        byte[] rowVersion;
+        try { rowVersion = Convert.FromBase64String(dto.RowVersion ?? ""); }
+        catch (FormatException) { return (BadRequest(new { message = "Reload the page and try again." }), null); }
+
+        var baseVersion = await _repo.GetVersionAsync(dto.BaseVersionId, ct);
+        if (baseVersion is null || baseVersion.Info.LabId != dto.LabId || baseVersion.Info.SchemaType != dto.SchemaType)
+            return (BadRequest(new { message = "That version is not part of this mapping. Reload the page." }), null);
+        if (baseVersion.Info.Status != "Active")
+            return (Conflict(new { message = "The version you edited is no longer the active one. Reload the page and make your change again." }), null);
+
+        string json;
+        try { json = LabMappingEditor.Apply(dto.SchemaType, baseVersion.MappingJson, dto.Fields ?? []); }
+        catch (ArgumentException ex) { return (BadRequest(new { message = ex.Message }), null); }
+
+        var changes = LabMappingDiff.Compare(
+            LabMappingDocument.Parse(dto.SchemaType, baseVersion.MappingJson),
+            LabMappingDocument.Parse(dto.SchemaType, json));
+
+        return (null, new PreparedEdit(json, rowVersion, changes, LabMappingEditor.Validate(dto.SchemaType, json, baseVersion.MappingJson)));
     }
 
     [HttpGet]

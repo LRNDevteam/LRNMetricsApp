@@ -34,13 +34,17 @@ public sealed class ExcelDataReaderHeaderReader : IExcelHeaderReader
             if (!candidates.Any(c => currentName.Equals(c, StringComparison.OrdinalIgnoreCase)))
                 continue;
 
+            // Skip fully blank rows above the sheet's content (CoreBio's ClaimLevel sheet starts on
+            // row 2); the CSV export skips them too, so headerRow counts from the first row with text.
+            bool hasRow;
+            while ((hasRow = reader.Read()) && IsBlankRow(reader)) { }
+            if (!hasRow) return (currentName, Array.Empty<string>());
+
             // advance to header row
             for (int i = 1; i < headerRow; i++)
             {
                 if (!reader.Read()) return (currentName, Array.Empty<string>());
             }
-
-            if (!reader.Read()) return (currentName, Array.Empty<string>());
 
             var headers = new string[reader.FieldCount];
             for (int c = 0; c < reader.FieldCount; c++)
@@ -51,6 +55,14 @@ public sealed class ExcelDataReaderHeaderReader : IExcelHeaderReader
         while (reader.NextResult());
 
         return (null, Array.Empty<string>());
+    }
+
+    private static bool IsBlankRow(IExcelDataReader reader)
+    {
+        for (int c = 0; c < reader.FieldCount; c++)
+            if (!string.IsNullOrWhiteSpace(reader.GetValue(c)?.ToString()))
+                return false;
+        return true;
     }
 
     private static string[] SplitCandidates(string csv)
