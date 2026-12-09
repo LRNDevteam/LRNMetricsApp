@@ -27,10 +27,17 @@ public sealed class ExecSummaryRow
     public bool IsSubRow => (Description ?? "").StartsWith("  ", StringComparison.Ordinal);
 
     /// <summary>
-    /// True when the description starts with four or more leading spaces,
+    /// True when the description starts with six or more leading spaces:
+    /// a third-level row under a four-space sub-row (risk rows under Claim Followed up).
+    /// </summary>
+    public bool IsSubSubSubRow => (Description ?? "").StartsWith("      ", StringComparison.Ordinal);
+
+    /// <summary>
+    /// True when the description starts with four leading spaces and not six,
     /// indicating a second-level sub-row (e.g. D.5.1 PanelType under D.5 Coding Exception).
     /// </summary>
-    public bool IsSubSubRow => (Description ?? "").StartsWith("    ", StringComparison.Ordinal);
+    public bool IsSubSubRow =>
+        (Description ?? "").StartsWith("    ", StringComparison.Ordinal) && !IsSubSubSubRow;
 
     /// <summary>Values keyed by (Year, Month). Year=0, Month=0 is the grand total.</summary>
     public Dictionary<(int Year, int Month), decimal> ValuesByYearMonth { get; set; } = [];

@@ -435,6 +435,7 @@ public sealed class ExecutiveSummaryExcelBuilder
     private static int RowOutlineLevel(ExecSummaryRow row, string? cpParentCode = null,
         bool indentFromDescription = false)
     {
+        if (row.IsSubSubSubRow) return 3;
         if (row.IsSubSubRow) return 2;
         if (IsCpExceptionChild(row, cpParentCode)) return 2;
         if (row.IsSubRow) return 1;

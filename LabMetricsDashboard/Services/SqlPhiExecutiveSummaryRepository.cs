@@ -193,7 +193,7 @@ public sealed partial class SqlPhiExecutiveSummaryRepository
     /// </summary>
     private static List<ExecSummaryRow> SortSubRowsByTotalDesc(List<ExecSummaryRow> rows)
     {
-        static int Level(ExecSummaryRow r) => r.IsSubSubRow ? 2 : r.IsSubRow ? 1 : 0;
+        static int Level(ExecSummaryRow r) => r.IsSubSubSubRow ? 3 : r.IsSubSubRow ? 2 : r.IsSubRow ? 1 : 0;
 
         static decimal GrandTotal(ExecSummaryRow r) =>
             r.ValuesByYearMonth.TryGetValue((0, 0), out var v)

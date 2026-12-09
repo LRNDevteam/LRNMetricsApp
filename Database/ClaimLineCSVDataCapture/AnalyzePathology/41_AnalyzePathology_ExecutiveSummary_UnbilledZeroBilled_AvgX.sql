@@ -1,4 +1,7 @@
 /* =============================================================================
+   Superseded for usp_AnP_ES_Compute by 44_AnalyzePathology_ExecutiveSummary_NoResponseFollowUp.sql
+   (No Response follow-up rows). Re-running this file puts the zero "Follow up note added" row back.
+
    Analyze Pathology - Executive Summary logic change (2026-10-20)
    Database: AnalyzePathology. Same definition as script 35 plus the changes below;
    run this after 35.

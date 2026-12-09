@@ -36,7 +36,7 @@ ELSE PRINT 'SKIP (missing): usp_RefreshVarX_MonthlyBilledProductionSummary — r
 
 IF OBJECT_ID(N'dbo.usp_RefreshVarX_WeeklyBilledProductionSummary', 'P') IS NOT NULL
 BEGIN TRY EXEC dbo.usp_RefreshVarX_WeeklyBilledProductionSummary; PRINT 'OK: usp_RefreshVarX_WeeklyBilledProductionSummary'; END TRY BEGIN CATCH PRINT 'FAIL: WeeklyBilled → ' + ERROR_MESSAGE(); END CATCH
-ELSE PRINT 'SKIP (missing): usp_RefreshVarX_WeeklyBilledProductionSummary — run 07_VariantX_WeeklyBilledProductionSummary.sql';
+ELSE PRINT 'SKIP (missing): usp_RefreshVarX_WeeklyBilledProductionSummary — run 07_VariantX_WeeklyBilledProductionSummary.sql, then 07b_VariantX_WeeklyBilledProductionSummary_BilledWeek.sql';
 
 IF OBJECT_ID(N'dbo.usp_RefreshVarX_PayerBreakdown', 'P') IS NOT NULL
 BEGIN TRY EXEC dbo.usp_RefreshVarX_PayerBreakdown; PRINT 'OK: usp_RefreshVarX_PayerBreakdown'; END TRY BEGIN CATCH PRINT 'FAIL: PayerBreakdown → ' + ERROR_MESSAGE(); END CATCH

@@ -11,7 +11,9 @@
    so the row count / amount equals the clicked value.
 
    Parameters
-     @Category / @RowCode   the clicked row (LIS A..H, PMS F..O4, Cash P..W3, Avg X..Z)
+     @Category / @RowCode   the clicked row (LIS A..H, PMS F..O3.2, Cash P..W3, Avg X..Z)
+                            PMS O3.1 / O3.1.1 / O3.1.2 / O3.1.3 / O3.2 read dbo.NoResponseClaim
+                            (script 44). O3 itself stays on ClaimLevelData.
      @Year / @Month         (Y, M) month, (Y, 0) year total, (0, 0) grand total
      @YearFrom .. @Reps     the page filters (same as usp_GetAnP_ExecutiveSummary)
      @Page / @PageSize      paging; @PageSize = 0 returns every row (Excel download)
@@ -130,7 +132,11 @@ BEGIN
         ('PMS', 'O1', @Billed + N' AND Claim Status = Fully Denied', NULL, 0),
         ('PMS', 'O2', @Billed + N' AND Claim Status = Partially Denied', NULL, 0),
         ('PMS', 'O3', @Billed + N' AND Claim Status = No Response', NULL, 0),
-        ('PMS', 'O4', N'Follow up note added - not tracked (always 0)', NULL, 0),
+        ('PMS', 'O3.1', N'No Response Claim sheet: Claim follow up breakdown = Claim Followed up', NULL, 0),
+        ('PMS', 'O3.1.1', N'Claim follow up breakdown = Claim Followed up AND Risk Level = High Risk - More than 30 days exceeded since last follow up', NULL, 0),
+        ('PMS', 'O3.1.2', N'Claim follow up breakdown = Claim Followed up AND Risk Level = Low Risk - Last followed up within 15 days', NULL, 0),
+        ('PMS', 'O3.1.3', N'Claim follow up breakdown = Claim Followed up AND Risk Level = Medium Risk - More than 15 days since last follow up', NULL, 0),
+        ('PMS', 'O3.2', N'No Response Claim sheet: Claim follow up breakdown = Claim Not Followed Up', NULL, 0),
         ('Cash', 'P',  @Billed, N'ChargeAmount', 0),
         ('Cash', 'P1', @Billed, N'ChargeAmount', 0),
         ('Cash', 'Q',  @Unbilled, N'ChargeAmount', 0),
@@ -170,13 +176,19 @@ BEGIN
 
     /* ---- 1. Rules ----------------------------------------------------------- */
     DECLARE @Rules TABLE (RuleOrder INT IDENTITY(1,1), RuleGroup NVARCHAR(40), RuleText NVARCHAR(2000));
+    DECLARE @IsNoResp BIT = CASE WHEN @RowCode IN (N'O3.1', N'O3.1.1', N'O3.1.2', N'O3.1.3', N'O3.2') THEN 1 ELSE 0 END;
+
     INSERT INTO @Rules (RuleGroup, RuleText)
     SELECT N'Source', CASE WHEN @IsLis = 1 THEN N'dbo.LIMSMaster - one row per sample'
+                           WHEN @IsNoResp = 1 THEN N'dbo.NoResponseClaim - one row per claim from the No Response Claim sheet'
                            ELSE N'dbo.ClaimLevelData - one row per claim' END
     WHERE @IsFormula = 0;
     INSERT INTO @Rules (RuleGroup, RuleText)
     SELECT N'Base filter', @PeriodCol + N' is a valid date; Bill Status with doubled spaces collapsed'
-    WHERE @IsFormula = 0 AND @IsLis = 0;
+    WHERE @IsFormula = 0 AND @IsLis = 0 AND @IsNoResp = 0;
+    INSERT INTO @Rules (RuleGroup, RuleText)
+    SELECT N'Base filter', N'Follow-up and risk text compared with extra spaces collapsed, not case sensitive'
+    WHERE @IsNoResp = 1;
     INSERT INTO @Rules (RuleGroup, RuleText)
     SELECT N'Base filter', @PeriodCol + N' is a valid date; blank NewStatus / BillCategory / SubStatus = empty text'
     WHERE @IsFormula = 0 AND @IsLis = 1;
@@ -303,6 +315,21 @@ BEGIN
         SELECT Section, Op AS [Operator], Component, Category, RowCode, Value, IsMoney, IsTotal
         FROM #CompV
         ORDER BY Seq;
+        RETURN;
+    END;
+
+    IF @IsNoResp = 1
+    BEGIN
+        SELECT RuleOrder, RuleGroup, RuleText FROM @Rules ORDER BY RuleOrder;
+
+        DECLARE @SkipNr INT = CASE WHEN @PageSize = 0 THEN 0 ELSE (@Page - 1) * @PageSize END;
+        DECLARE @TakeNr INT = CASE WHEN @PageSize = 0 THEN 2147483647 ELSE @PageSize END;
+        EXEC dbo.usp_AnP_ES_NoResponseCellRows
+            @RowCode = @RowCode, @Year = @Year, @Month = @Month, @UseBilledDate = @UseBilledDate,
+            @From = @From, @To = @To, @YearFrom = @YearFrom, @YearTo = @YearTo,
+            @MonthFrom = @MonthFrom, @MonthTo = @MonthTo,
+            @Panels = @Panels, @Clinics = @Clinics, @Providers = @Providers, @Reps = @Reps,
+            @Skip = @SkipNr, @Take = @TakeNr;
         RETURN;
     END;
 

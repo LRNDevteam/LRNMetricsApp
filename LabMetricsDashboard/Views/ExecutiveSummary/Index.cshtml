@@ -232,6 +232,11 @@
     tr.es-sub-sub-row td.col-desc { padding-left: 3rem; font-weight: 400; color: #64748b; background: #fafbfc; }
     tr.es-sub-sub-row:hover td, tr.es-sub-sub-row:hover td.col-desc { background: #f1f5f9; }
 
+    /* Third-level rows (risk split under Claim Followed up) */
+    tr.es-sub-sub-sub-row td { background: #fff; color: #64748b; font-weight: 400; }
+    tr.es-sub-sub-sub-row td.col-desc { padding-left: 4.4rem; font-weight: 400; color: #64748b; background: #fff; }
+    tr.es-sub-sub-sub-row:hover td, tr.es-sub-sub-sub-row:hover td.col-desc { background: #f8fafc; }
+
     /* CP Exception — client Exec Summary: parent #FFF2CC, panel children #E2EFDA */
     tr.es-cp-exception td,
     tr.es-cp-exception td.col-desc {
@@ -284,9 +289,24 @@
     }
     tr.es-sub-sub-row.es-hidden { display: none; }
 
+    /* Third-level collapsible: es-sub-sub-row acting as parent of es-sub-sub-sub-rows */
+    tr.es-sub-sub-row.has-children td.col-desc { cursor: pointer; user-select: none; }
+    tr.es-sub-sub-row.has-children td.col-desc::before {
+        content: '\25BE';
+        display: inline-block;
+        width: 1em; margin-right: .3rem;
+        font-size: .6rem; color: #334155;
+    }
+    tr.es-sub-sub-row.has-children.es-collapsed td.col-desc::before {
+        content: '\25B8';
+    }
+    tr.es-sub-sub-sub-row.es-hidden { display: none; }
+
     /* ── Description filter ───────────────────────────────────── */
     tr.es-filter-hidden { display: none !important; }
     tbody.es-filtering tr.es-sub-row.es-hidden:not(.es-filter-hidden) { display: table-row; }
+    tbody.es-filtering tr.es-sub-sub-row.es-hidden:not(.es-filter-hidden) { display: table-row; }
+    tbody.es-filtering tr.es-sub-sub-sub-row.es-hidden:not(.es-filter-hidden) { display: table-row; }
 
     td.es-year-total { background: #fefce8 !important; font-weight: 700; }
     .es-table thead th.es-year-total {
@@ -1046,16 +1066,18 @@ if (showHighlightTabs)
                                 </tr>
                                 string? drillParentTitle = null;
                                 string? drillSubParentTitle = null;
+                                string? drillSubSubParentTitle = null;
                                 foreach (var row in rows)
                                 {
                                     bool isSub = row.IsSubRow;
-                                    string rClass = row.IsSubSubRow ? "es-sub-sub-row"
-                                                  : isSub           ? "es-sub-row"
-                                                  :                   "es-cat-row";
+                                    string rClass = row.IsSubSubSubRow ? "es-sub-sub-sub-row"
+                                                  : row.IsSubSubRow    ? "es-sub-sub-row"
+                                                  : isSub              ? "es-sub-row"
+                                                  :                      "es-cat-row";
                                     var leafForClass = (row.Description ?? "").Trim();
                                     if (leafForClass.Equals("CP Exception", StringComparison.OrdinalIgnoreCase))
                                         rClass += " es-cp-exception";
-                                    else if (row.IsSubSubRow
+                                    else if ((row.IsSubSubRow || row.IsSubSubSubRow)
                                              && string.Equals(drillSubParentTitle, "CP Exception", StringComparison.OrdinalIgnoreCase))
                                         rClass += " es-cp-exception-child";
                                     bool dollarRow = IsDollar(row.Category);
@@ -1065,10 +1087,21 @@ if (showHighlightTabs)
                                     {
                                         drillParentTitle = leafTitle;
                                         drillSubParentTitle = null;
+                                        drillSubSubParentTitle = null;
                                     }
-                                    // Insight heading: parent - child (and grandparent - parent - child for sub-sub).
+                                    // Insight heading: parent - child, and one more level for sub-sub / risk rows.
                                     string insightRowTitle;
-                                    if (row.IsSubSubRow)
+                                    if (row.IsSubSubSubRow)
+                                    {
+                                        insightRowTitle = leafTitle;
+                                        if (!string.IsNullOrEmpty(drillSubSubParentTitle))
+                                            insightRowTitle = drillSubSubParentTitle + " - " + insightRowTitle;
+                                        if (!string.IsNullOrEmpty(drillSubParentTitle))
+                                            insightRowTitle = drillSubParentTitle + " - " + insightRowTitle;
+                                        if (!string.IsNullOrEmpty(drillParentTitle))
+                                            insightRowTitle = drillParentTitle + " - " + insightRowTitle;
+                                    }
+                                    else if (row.IsSubSubRow)
                                     {
                                         if (!string.IsNullOrEmpty(drillParentTitle) && !string.IsNullOrEmpty(drillSubParentTitle))
                                             insightRowTitle = $"{drillParentTitle} - {drillSubParentTitle} - {leafTitle}";
@@ -1087,8 +1120,13 @@ if (showHighlightTabs)
                                     {
                                         insightRowTitle = leafTitle;
                                     }
-                                    if (isSub && !row.IsSubSubRow)
+                                    if (row.IsSubSubRow)
+                                        drillSubSubParentTitle = leafTitle;
+                                    else if (isSub && !row.IsSubSubSubRow)
+                                    {
                                         drillSubParentTitle = leafTitle;
+                                        drillSubSubParentTitle = null;
+                                    }
 
                                     // LIS Breakdown analytical drill-through: the Total No. of Samples
                                     // (RowCode L_0) and Billable Samples - Resulted (RowCode L_A) rows
@@ -1122,6 +1160,7 @@ if (showHighlightTabs)
                                     var rc = row.RowCode ?? "";
                                     bool isPanelSpecificRow =
                                         row.IsSubSubRow
+                                        || row.IsSubSubSubRow
                                         || rc.StartsWith("B1.", StringComparison.OrdinalIgnoreCase)
                                         || rc.StartsWith("L_A.", StringComparison.OrdinalIgnoreCase)
                                         || rc.StartsWith("L_B.", StringComparison.OrdinalIgnoreCase);
@@ -1508,7 +1547,7 @@ if (showHighlightTabs)
                 return r.tagName === 'TR';
             });
 
-            function wireCollapse(parentClass, childClass, stopClass, grandchildClass) {
+            function wireCollapse(parentClass, childClass, stopClass, grandchildClass, extraStopClass) {
                 rows.forEach(function (row, i) {
                     if (!row.classList.contains(parentClass)) return;
 
@@ -1516,10 +1555,13 @@ if (showHighlightTabs)
                     var grandchildren = [];
                     for (var j = i + 1; j < rows.length; j++) {
                         // stop at next sibling of same or higher level
+                        if (rows[j].classList.contains('es-section-row')) break;
                         if (rows[j].classList.contains(stopClass)) break;
+                        if (extraStopClass && rows[j].classList.contains(extraStopClass)) break;
                         if (rows[j].classList.contains(parentClass)) break;
                         if (rows[j].classList.contains(childClass)) children.push(rows[j]);
                         if (grandchildClass && rows[j].classList.contains(grandchildClass)) grandchildren.push(rows[j]);
+                        if (parentClass === 'es-cat-row' && rows[j].classList.contains('es-sub-sub-sub-row')) grandchildren.push(rows[j]);
                     }
                     if (children.length === 0) return;
 
@@ -1538,8 +1580,15 @@ if (showHighlightTabs)
                             grandchildren.forEach(function (r) {
                                 var rIdx = rows.indexOf(r);
                                 var parentCollapsed = false;
+                                var thirdUnderCat = r.classList.contains('es-sub-sub-sub-row') && childClass === 'es-sub-row';
                                 for (var k = rIdx - 1; k > i; k--) {
-                                    if (rows[k].classList.contains(childClass)) {
+                                    if (thirdUnderCat) {
+                                        if (rows[k].classList.contains('es-collapsed') &&
+                                            (rows[k].classList.contains('es-sub-row') || rows[k].classList.contains('es-sub-sub-row'))) {
+                                            parentCollapsed = true;
+                                            break;
+                                        }
+                                    } else if (rows[k].classList.contains(childClass)) {
                                         parentCollapsed = rows[k].classList.contains('es-collapsed');
                                         break;
                                     }
@@ -1563,9 +1612,9 @@ if (showHighlightTabs)
                 });
             }
 
-            // Wire level-2 first (sub-sub inside sub) then level-1 (sub inside cat)
-            // Pass 'es-sub-sub-row' as grandchildClass so cat-row collapse also hides grandchildren
-            wireCollapse('es-sub-row',  'es-sub-sub-row', 'es-cat-row');
+            // Deepest first so a collapsed parent hides every level under it.
+            wireCollapse('es-sub-sub-row', 'es-sub-sub-sub-row', 'es-sub-row', null, 'es-cat-row');
+            wireCollapse('es-sub-row',  'es-sub-sub-row', 'es-cat-row', 'es-sub-sub-sub-row');
             wireCollapse('es-cat-row',  'es-sub-row',     'es-cat-row', 'es-sub-sub-row');
         });
         };
