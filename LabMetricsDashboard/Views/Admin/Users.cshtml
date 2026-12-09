@@ -14,9 +14,9 @@
 
             <div class="row g-2 mb-2">
                 <div class="col-md-2">
-                    <label class="form-label">UserName</label>
-                    <input class="form-control" asp-for="NewUser.UserName" autocomplete="off" />
-                    <span asp-validation-for="NewUser.UserName" class="text-danger"></span>
+                    <label class="form-label">Email <span class="text-danger">*</span></label>
+                    <input class="form-control" asp-for="NewUser.Email" type="email" required maxlength="100" autocomplete="off" />
+                    <span asp-validation-for="NewUser.Email" class="text-danger"></span>
                 </div>
                 <div class="col-md-4 d-flex align-items-end">
                     <small class="text-muted"><i class="bi bi-envelope-check me-1"></i>No password here: the user is emailed a one-time password and a link to set their own.</small>
@@ -37,11 +37,6 @@
             </div>
 
             <div class="row g-2">
-                <div class="col-md-3">
-                    <label class="form-label">Email <span class="text-danger">*</span></label>
-                    <input class="form-control" asp-for="NewUser.Email" type="email" required maxlength="256" />
-                    <span asp-validation-for="NewUser.Email" class="text-danger"></span>
-                </div>
                 <div class="col-md-2">
                     <label class="form-label">Mobile</label>
                     <input class="form-control" asp-for="NewUser.Mobile" />

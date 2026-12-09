@@ -3,6 +3,15 @@ using Microsoft.Data.SqlClient;
 
 namespace LRN.ReportsApi.Services;
 
+public static class MenuRepositoryExtensions
+{
+    /// <summary>True when an administrator mapped one of the roles to MasterValues/<paramref name="action"/> in Role Menu Mapping.</summary>
+    public static async Task<bool> IsMasterValuesPageMappedAsync(this IMenuRepository menus, IEnumerable<string> roleNames, string action, CancellationToken ct)
+        => (await menus.GetMenusForRolesAsync(roleNames, ct)).Any(m => !m.IsDisabled
+            && string.Equals(m.ControllerName?.Trim(), "MasterValues", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(m.ActionName?.Trim(), action, StringComparison.OrdinalIgnoreCase));
+}
+
 public interface IMenuRepository
 {
     Task<IReadOnlyList<MenuItemDto>> GetMenusForRolesAsync(IEnumerable<string> roleNames, CancellationToken ct);

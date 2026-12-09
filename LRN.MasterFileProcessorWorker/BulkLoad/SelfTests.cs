@@ -1719,18 +1719,44 @@ public static partial class SelfTests
         withCategory.AddSuper("CO16", new DenialCodeInfo("Super wording for 16.", "Missing Info", "RB", "15", "High"));
 
         var ten = DenialCodeNormalizer.DeriveAll("CO10", withCategory);
-        Check("Category: CO10 takes the Category Master's description and action category (matched on 10)",
-            ten.Description == "Category wording for 10." && ten.ActionCategory == "ICD-10 Codes Related Issues");
+        Check("Category: CO10 takes the Category Master's description and category (matched on 10)",
+            ten.Description == "Category wording for 10." && ten.Category == "ICD-10 Codes Related Issues");
         Check("Category: action code, SLA and priority still come from the Super Master",
-            ten.ActionCode == "RB" && ten.Sla == "15" && ten.Priority == "High");
+            ten.ActionCategory == "Super category" && ten.ActionCode == "RB" && ten.Sla == "15" && ten.Priority == "High");
 
         var b7 = DenialCodeNormalizer.DeriveAll("B7", withCategory);
-        Check("Category: a Category Master code without a category falls back to the Super Master's",
-            b7.Description == "Provider not certified." && b7.ActionCategory == "Credentialing");
+        Check("Category: a blank Category Master category stays blank; the Super Master's is its own column",
+            b7.Description == "Provider not certified." && b7.Category is null && b7.ActionCategory == "Credentialing");
 
         var sixteen = DenialCodeNormalizer.DeriveAll("CO16", withCategory);
         Check("Category: a code the Category Master lacks is described by the Super Master",
-            sixteen.Description == "Super wording for 16." && sixteen.ActionCategory == "Missing Info");
+            sixteen.Description == "Super wording for 16." && sixteen.Category is null && sixteen.ActionCategory == "Missing Info");
+
+        // Denial-Action master fields: raw code, the lab's copy first, then LRNMaster.
+        static DenialCodeInfo Row(string coverage, string icd, string task, string action = "Appeal") => new(
+            "Text.", action, "APP", "15", "High", Classification: "Class", CoverageStatus: coverage,
+            IcdComplianceStatus: icd, Validity: "Valid", Task: task);
+
+        var mapper = new DenialDescriptionLookup();
+        mapper.AddLab("CO50", Row("N/A", "N/A", "Lab task"));
+        mapper.AddSuper("CO50", Row("N/A", "N/A", "Super task"));
+        mapper.AddSuper("PR50", Row("N/A", "N/A", "PR task"));
+        mapper.AddSuper("CO11", Row("Covered", "ICD Compliant", "Covered task"));
+        mapper.AddSuper("CO11", Row("N/A", "N/A", "General task"));
+        mapper.AddSuper("CO12", Row("Covered", "ICD Compliant", "Task A"));
+        mapper.AddSuper("CO12", Row("Non-Covered", "ICD Compliant", "Task B"));
+        mapper.AddSuper("CO12", Row("Covered", "ICD Compliant", "Task A"));
+
+        Check("Mapper: the lab's row beats LRNMaster's, and every field is filled",
+            DenialCodeNormalizer.DeriveAll("CO-50", mapper) is { Task: "Lab task", Classification: "Class", CoverageStatus: "N/A",
+                IcdComplianceStatus: "N/A", Validity: "Valid", ActionCode: "APP", ActionCategory: "Appeal" });
+        Check("Mapper: a code the lab does not have comes from LRNMaster, matched on the raw code",
+            DenialCodeNormalizer.DeriveAll("PR50", mapper).Task == "PR task"
+            && DenialCodeNormalizer.DeriveAll("CO50, PR50", mapper).Task == "Lab task; PR task");
+        Check("Mapper: of several rows for a code, the N/A coverage and ICD row wins",
+            DenialCodeNormalizer.DeriveAll("CO11", mapper) is { Task: "General task", CoverageStatus: "N/A" });
+        Check("Mapper: without one, fields the rows disagree on stay blank",
+            DenialCodeNormalizer.DeriveAll("CO12", mapper) is { Task: null, CoverageStatus: null, IcdComplianceStatus: "ICD Compliant", ActionCode: "APP" });
 
         // The Category Master holds OA252 and OA231 under their OA codes (and a plain 252 for
         // another denial): the plain code wins, the OA row answers only when there is no plain one.
@@ -1743,14 +1769,14 @@ public static partial class SelfTests
         Check("Category: OA252 finds the plain 252 row first, once OA is removed",
             DenialCodeNormalizer.DeriveAll("OA252", oaCategory).Description == "Plain 252.");
         Check("Category: OA-231 has no plain 231 row, so the OA231 row answers",
-            DenialCodeNormalizer.DeriveAll("OA-231", oaCategory) is { Description: "Mutually exclusive procedures.", ActionCategory: "Bundling" });
+            DenialCodeNormalizer.DeriveAll("OA-231", oaCategory) is { Description: "Mutually exclusive procedures.", Category: "Bundling" });
         Check("Category: '-' and '.' are ignored on both sides (N-357 finds master N.357)",
             DenialCodeNormalizer.DeriveAll("N-357", oaCategory).Description == "Dotted master code.");
 
         var both = DenialCodeNormalizer.DeriveAll("CO10, CO189, PR10", withCategory);
         Check("Category: a multi-code cell joins each value with '; ', a repeated value written once",
             both.Description == "Category wording for 10.; Category wording for 189."
-            && both.ActionCategory == "ICD-10 Codes Related Issues; Medical Necessity"
+            && both.Category == "ICD-10 Codes Related Issues; Medical Necessity"
             && both.ActionCode == "RB; AP" && both.Sla == "15; 30" && both.Priority == "High; Medium");
 
         Check("Denial: a cell with no described code yields null",
@@ -2245,10 +2271,12 @@ public static partial class SelfTests
     }
 
     /// <summary>
-    /// CoreBio, shipped schemas and mapping (V1.20). The sheets carry four denial columns and two ICD
-    /// columns whose names are COMMON aliases, so each must land in its own CSV column:
-    /// line DenialCode = "Original Denial Code" (no fallback), line "Denial Code" kept as "Updated Denial",
-    /// claim DenialCode = "Denial Code", and ICDCode = "Claim ICD List" rather than "Claim Level ICD".
+    /// CoreBio, shipped schemas and mapping, Dec 2026 layout (Sample/CoreBio_master.xlsx). The sheets
+    /// no longer carry "Original Denial Code", "Denial Code", "Pat Balance" or "CPT X MOD X UNITS":
+    /// line DenialCode = "Line Level Denial Code" (no fallback to the claim-level code), claim DenialCode
+    /// = "Claim Level Denial Code", PatientBalance = "Charge Balance Due Pat", the claim CPT summary
+    /// original = "Claim Level Combination", and ICDCode = "Claim ICD List" rather than "Claim Level ICD".
+    /// Every source column that has its own SQL column must still be a CSV column.
     /// </summary>
     private static void CoreBioDenialAndIcdSources()
     {
@@ -2293,16 +2321,15 @@ public static partial class SelfTests
                 return outPath;
             }
 
-            const string header = "Charge Claim ID,Claim Reference #,Charge From Date,Facility Name,Claim ICD List,Claim Level ICD," +
-                                  "Original Denial Code,Denial Code,Line Level Denial Code,Claim Level Denial Code";
+            const string header = "Charge Claim ID,Claim Reference #,Charge From Date,Facility Name,Claim ICD List,Claim Level ICD";
 
-            var lineOut = Run(header + ",Charge CPT Code,Charge Units\r\n" +
-                "C-1,RCBL1,01/02/2025,CMCD INC,N39.0,N39.0 R30.0,CO45,CO97,CO45-L,CO45-C,87801,1\r\n" +
-                "C-2,RCBL2,01/02/2025,CMCD INC,I10,I10,,CO16,,,85025,1\r\n",
+            var lineOut = Run(header + ",Line Level Denial Code,Claim Level Denial Code,Charge Balance Due Pat,Charge CPT Code,Charge Units\r\n" +
+                "C-1,RCBL1,01/02/2025,CMCD INC,N39.0,N39.0 R30.0,CO45-L,CO45-C,1.5,87801,1\r\n" +
+                "C-2,RCBL2,01/02/2025,CMCD INC,I10,I10,,CO16-C,,85025,1\r\n",
                 paths[2], paths[3], "line");
 
-            var claimOut = Run(header + ",Claim Status\r\n" +
-                "C-1,RCBL1,01/02/2025,CMCD INC,N39.0,N39.0 R30.0,CO45,CO97,CO45-L,CO45-C,Denied\r\n",
+            var claimOut = Run(header + ",Claim Level Denial Code,Claim Level Combination,Charge Balance Due Pat,Claim Status\r\n" +
+                "C-1,RCBL1,01/02/2025,CMCD INC,N39.0,N39.0 R30.0,CO45-C,87801*1,2.25,Denied\r\n",
                 paths[0], paths[1], "claim");
 
             string[] Header(string path) => SplitCsv(File.ReadAllLines(path)[0]);
@@ -2314,30 +2341,39 @@ public static partial class SelfTests
                 return i < 0 ? $"<no column '{column}'>" : SplitCsv(lines[rowIndex + 1])[i];
             }
 
-            Check("CoreBio line: DenialCode is the Original Denial Code", Val(lineOut, 0, "DenialCode") == "CO45", Val(lineOut, 0, "DenialCode"));
-            Check("CoreBio line: a blank Original Denial Code does not fall back to Denial Code",
+            Check("CoreBio line: DenialCode is the Line Level Denial Code", Val(lineOut, 0, "DenialCode") == "CO45-L", Val(lineOut, 0, "DenialCode"));
+            Check("CoreBio line: a blank Line Level Denial Code does not fall back to Claim Level Denial Code",
                 Val(lineOut, 1, "DenialCode") == "", Val(lineOut, 1, "DenialCode"));
-            Check("CoreBio line: Denial Code is kept as Updated Denial", Val(lineOut, 0, "Updated Denial") == "CO97", Val(lineOut, 0, "Updated Denial"));
-            Check("CoreBio line: Updated Denial on a row with no original", Val(lineOut, 1, "Updated Denial") == "CO16", Val(lineOut, 1, "Updated Denial"));
-            Check("CoreBio line: Line Level Denial Code is appended", Val(lineOut, 0, "Line Level Denial Code") == "CO45-L", Val(lineOut, 0, "Line Level Denial Code"));
+            Check("CoreBio line: Line Level Denial Code is kept raw", Val(lineOut, 0, "Line Level Denial Code") == "CO45-L", Val(lineOut, 0, "Line Level Denial Code"));
             Check("CoreBio line: Claim Level Denial Code fills its COMMON column", Val(lineOut, 0, "Claim Level Denial Code") == "CO45-C", Val(lineOut, 0, "Claim Level Denial Code"));
+            Check("CoreBio line: PatientBalance is the Charge Balance Due Pat",
+                decimal.TryParse(Val(lineOut, 0, "PatientBalance"), out var linePat) && linePat == 1.5m, Val(lineOut, 0, "PatientBalance"));
             Check("CoreBio line: ICDCode is the Claim ICD List", Val(lineOut, 0, "ICDCode") == "N39.0", Val(lineOut, 0, "ICDCode"));
             Check("CoreBio line: Claim Level ICD fills its COMMON column", Val(lineOut, 0, "Claim Level ICD") == "N39.0 R30.0", Val(lineOut, 0, "Claim Level ICD"));
             Check("CoreBio line: Facility Name feeds ClinicName and is kept raw",
                 Val(lineOut, 0, "ClinicName") == "CMCD INC" && Val(lineOut, 0, "Facility Name") == "CMCD INC",
                 $"ClinicName='{Val(lineOut, 0, "ClinicName")}', Facility Name='{Val(lineOut, 0, "Facility Name")}'");
 
-            Check("CoreBio claim: DenialCode is the Denial Code", Val(claimOut, 0, "DenialCode") == "CO97", Val(claimOut, 0, "DenialCode"));
-            Check("CoreBio claim: Original Denial Code is appended", Val(claimOut, 0, "Original Denial Code") == "CO45", Val(claimOut, 0, "Original Denial Code"));
+            Check("CoreBio claim: DenialCode is the Claim Level Denial Code", Val(claimOut, 0, "DenialCode") == "CO45-C", Val(claimOut, 0, "DenialCode"));
             Check("CoreBio claim: Claim Level Denial Code fills its COMMON column", Val(claimOut, 0, "Claim Level Denial Code") == "CO45-C", Val(claimOut, 0, "Claim Level Denial Code"));
+            Check("CoreBio claim: CPT summary original is the Claim Level Combination",
+                Val(claimOut, 0, "CPT Code X Units X Modifier Orginal") == "87801*1", Val(claimOut, 0, "CPT Code X Units X Modifier Orginal"));
+            Check("CoreBio claim: Claim Level Combination is kept raw", Val(claimOut, 0, "Claim Level Combination") == "87801*1", Val(claimOut, 0, "Claim Level Combination"));
+            Check("CoreBio claim: PatientBalance is the Charge Balance Due Pat",
+                decimal.TryParse(Val(claimOut, 0, "PatientBalance"), out var claimPat) && claimPat == 2.25m, Val(claimOut, 0, "PatientBalance"));
             Check("CoreBio claim: ICDCode is the Claim ICD List", Val(claimOut, 0, "ICDCode") == "N39.0", Val(claimOut, 0, "ICDCode"));
             Check("CoreBio claim: Claim Level ICD is appended", Val(claimOut, 0, "Claim Level ICD") == "N39.0 R30.0", Val(claimOut, 0, "Claim Level ICD"));
 
             using var mapping = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(schemas, "LabMappings", "CoreBioFieldMappings.json")));
-            foreach (var (level, csv) in new[] { ("LineLevel", lineOut), ("ClaimLevel", claimOut) })
+            // Only headers the Dec 2026 sheets still carry; dropped ones ("Original Denial Code",
+            // "Updated Denial", claim "Line Level Denial Code") load as NULL by design.
+            foreach (var (level, csv, wanted) in new[]
+            {
+                ("LineLevel", lineOut, new[] { "DenialCode", "Line Level Denial Code", "Claim Level Denial Code", "Claim Level ICD", "PatientBalance" }),
+                ("ClaimLevel", claimOut, new[] { "DenialCode", "Claim Level Denial Code", "Claim Level ICD", "Claim Level Combination", "PatientBalance" }),
+            })
             {
                 var csvHeaders = Header(csv);
-                var wanted = new[] { "DenialCode", "Updated Denial", "Original Denial Code", "Line Level Denial Code", "Claim Level Denial Code", "Claim Level ICD" };
                 var missing = mapping.RootElement.GetProperty(level).GetProperty("Fields").EnumerateArray()
                     .Select(f => f.GetProperty("CsvHeader").GetString()!)
                     .Where(h => wanted.Contains(h, StringComparer.OrdinalIgnoreCase) && !csvHeaders.Contains(h, StringComparer.OrdinalIgnoreCase))

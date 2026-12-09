@@ -1,9 +1,12 @@
 {
 	"SchemaName": "LIMSMaster",
-	"SheetName": "LIMS Data",
+	"SheetName": "LIMS",
 	"HeaderRow": 1,
 	"//": [
-		"CoreBio LIMS sheet ('LIMS Data' in the sample; the importer picks the sheet by header match).",
+		"CoreBio LIMS sheet ('LIMS' in the Dec 2026 sample, 'LIMS Data' before; the importer picks the sheet",
+		"by header match). The Dec 2026 layout dropped 'T/F', 'SARS-CoV-2 PCR' and 'Week' (all optional, kept",
+		"for older files) and added 'Date Completed' and 'Charge Claim ID', which have no LIMSMaster column",
+		"yet and go to AdditionalFields.",
 		"SQL column names follow WellHealth_LIMS_Schema.json / AnalyzePathology_LIMS_Schema.json where the",
 		"field is the same. 'Req #' (RCBL...) is the accession: it equals the billing 'Claim Reference #'.",
 		"'RID' is the numeric requisition id (Req # = 'RCBL' + RID), 'Order #' the order number.",

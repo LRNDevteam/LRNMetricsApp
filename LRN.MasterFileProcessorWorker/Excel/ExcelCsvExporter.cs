@@ -118,6 +118,8 @@ public static class ExcelCsvExporter
                     sheetHeaders = new string[cols];
                     for (int i = 0; i < cols; i++)
                         sheetHeaders[i] = ConvertCellToString(reader.GetValue(i), null, isHeaderRow: true);
+                    if (sheetHeaders.All(string.IsNullOrWhiteSpace))
+                        continue; // blank row above the header (see ReadSheetHeaderRow)
                     isHeaderRow = false;
                     continue; // header row consumed; do not emit as data
                 }
@@ -175,14 +177,21 @@ public static class ExcelCsvExporter
         }
         while (reader.NextResult());
 
-        if (!found || !reader.Read())
+        if (!found)
             return Array.Empty<string>();
 
-        var headers = new string[reader.FieldCount];
-        for (int i = 0; i < reader.FieldCount; i++)
-            headers[i] = ConvertCellToString(reader.GetValue(i), null, isHeaderRow: true);
+        // The header is the first row with any text; blank rows above it are skipped.
+        while (reader.Read())
+        {
+            var headers = new string[reader.FieldCount];
+            for (int i = 0; i < reader.FieldCount; i++)
+                headers[i] = ConvertCellToString(reader.GetValue(i), null, isHeaderRow: true);
 
-        return headers;
+            if (!headers.All(string.IsNullOrWhiteSpace))
+                return headers;
+        }
+
+        return Array.Empty<string>();
     }
 
     public static async Task<(string? claimSheetUsed, string? lineSheetUsed)> ExportClaimAndLineCsvAsync(
@@ -309,6 +318,11 @@ public static class ExcelCsvExporter
 
 			if (isHeaderRow)
 			{
+				// Blank rows above the header (CoreBio's ClaimLevel sheet starts on row 2) are not
+				// the header: emitting one would give the CSV an all-empty header line.
+				if (rowValues.All(string.IsNullOrWhiteSpace))
+					continue;
+
 				headers = rowValues;
 				isHeaderRow = false;
 			}

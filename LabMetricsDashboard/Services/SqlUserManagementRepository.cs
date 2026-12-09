@@ -302,8 +302,8 @@ ORDER BY FullName, UserName;";
     public async Task<int> CreateUserAsync(LabUser user)
     {
         const string sql = @"INSERT INTO dbo.LabUsers
-            (UserName, PasswordHash, FirstName, LastName, MiddleName, Email, Mobile, IsExternalUser, IsActive, ManagerUserID, TeamName, CreatedBy)
-            VALUES (@UserName, @PasswordHash, @FirstName, @LastName, @MiddleName, @Email, @Mobile, @IsExternalUser, @IsActive, @ManagerUserID, @TeamName, @CreatedBy);
+            (UserName, PasswordHash, FirstName, LastName, MiddleName, Email, Mobile, IsExternalUser, IsActive, ManagerUserID, TeamName, CreatedBy, AuthProvider)
+            VALUES (@UserName, @PasswordHash, @FirstName, @LastName, @MiddleName, @Email, @Mobile, @IsExternalUser, @IsActive, @ManagerUserID, @TeamName, @CreatedBy, @AuthProvider);
             SELECT SCOPE_IDENTITY();";
 
         await using var conn = new SqlConnection(_conn);
@@ -322,6 +322,7 @@ ORDER BY FullName, UserName;";
         cmd.Parameters.AddWithValue("@ManagerUserID", (object?)user.ManagerUserID ?? DBNull.Value);
         cmd.Parameters.AddWithValue("@TeamName", (object)user.TeamName ?? DBNull.Value);
         cmd.Parameters.AddWithValue("@CreatedBy", (object)user.CreatedBy ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@AuthProvider", user.IsEntra ? "Entra" : "Local");
 
         var result = await cmd.ExecuteScalarAsync();
         return Convert.ToInt32(result);
@@ -367,7 +368,7 @@ ORDER BY FullName, UserName;";
 
     // Every LabUsers read goes through these two, so a new column cannot reach one query and not
     // another. ManagerUserID / TeamName must stay: Admin > Edit reads a user and writes them back.
-    // PasswordHash is selected only by the login lookup (GetUserByUserNameAsync).
+    // PasswordHash is selected only by the login lookups (GetUserByUserNameAsync, GetUserByLoginAsync).
     private const string UserColumns = @"LabUserID, UserName, FirstName, LastName, MiddleName, Email, Mobile,
         IsExternalUser, IsActive, ManagerUserID, TeamName,
         AuthProvider, EntraObjectId, EntraTenantId, FailedLoginCount, LockoutEndUtc, SecurityStamp, LastLoginUtc";
@@ -460,6 +461,25 @@ ORDER BY FullName, UserName;";
         cmd.Parameters.AddWithValue("@UserName", userName);
         await using var r = await cmd.ExecuteReaderAsync();
         return await r.ReadAsync() ? MapUser(r) : null;
+    }
+
+    public async Task<LabUser?> GetUserByLoginAsync(string login)
+    {
+        if (string.IsNullOrWhiteSpace(login)) return null;
+        login = login.Trim();
+        if (await GetUserByUserNameAsync(login) is { } byName) return byName;
+        if (!login.Contains('@')) return null;
+
+        var sql = $"SELECT TOP (2) {UserColumns}, PasswordHash FROM dbo.LabUsers WHERE LTRIM(RTRIM(Email)) = @Email AND IsActive = 1";
+        await using var conn = new SqlConnection(_conn);
+        await conn.OpenAsync();
+        await using var cmd = new SqlCommand(sql, conn);
+        cmd.Parameters.Add("@Email", SqlDbType.NVarChar, 256).Value = login;
+        await using var r = await cmd.ExecuteReaderAsync();
+        if (!await r.ReadAsync()) return null;
+        var user = MapUser(r);
+        // A shared address identifies nobody: those users sign in with their username.
+        return await r.ReadAsync() ? null : user;
     }
 
     public async Task<LabUser?> GetUserByEntraObjectIdAsync(Guid objectId)

@@ -112,7 +112,9 @@ public sealed class LimsMasterBulkImporter
 		var workbookPart = document.WorkbookPart ?? throw new InvalidOperationException("Invalid workbook. WorkbookPart is missing.");
 		var sharedStrings = LoadSharedStrings(workbookPart);
 		var dateStyleIndexes = LoadDateStyleIndexes(workbookPart);
-		var selectedSheet = SelectWorksheet(workbookPart, sharedStrings, request.PreferredSheetName, schemaMappings, destinationColumns);
+		var selectedSheet = string.IsNullOrWhiteSpace(request.SheetNamePrefix)
+			? SelectWorksheet(workbookPart, sharedStrings, request.PreferredSheetName, schemaMappings, destinationColumns)
+			: SelectWorksheetByPrefix(workbookPart, sharedStrings, request.SheetNamePrefix!, schemaMappings, destinationColumns);
 
 		_logger.LogInformation("LIMS import: selected worksheet '{SheetName}' from {File}", selectedSheet.SheetName, Path.GetFileName(request.ExcelPath));
 
@@ -472,6 +474,16 @@ public sealed class LimsMasterBulkImporter
 					break;
 			}
 
+			// A header that carries a changing value (a report date, a row count) cannot be named
+			// exactly; the schema's ExcelColPattern regex finds it instead.
+			if (matchedHeader == null && mapping != null && mapping.SourcePatterns.Count > 0)
+			{
+				matchedHeader = headerMap.Values
+					.OrderBy(h => h.ColumnIndex)
+					.FirstOrDefault(h => !claimedHeaderIndexes.Contains(h.ColumnIndex)
+						&& mapping.SourcePatterns.Any(p => p.IsMatch(h.Value)));
+			}
+
 			if (matchedHeader != null)
 			{
 				loadColumns.Add(new LimsLoadColumn(dest, matchedHeader.ColumnIndex, LimsSpecialColumn.None));
@@ -494,6 +506,8 @@ public sealed class LimsMasterBulkImporter
 				foreach (var s in m.SourceNames) knownToSchema.Add(NormalizeName(s));
 			}
 
+			var schemaPatterns = schemaMappings.SelectMany(m => m.SourcePatterns).ToList();
+
 			foreach (var header in headerMap.Values.OrderBy(h => h.ColumnIndex))
 			{
 				var normalized = NormalizeName(header.Value);
@@ -501,6 +515,7 @@ public sealed class LimsMasterBulkImporter
 				if (normalized.Length == 0
 					|| claimedHeaderIndexes.Contains(header.ColumnIndex)
 					|| knownToSchema.Contains(normalized)
+					|| schemaPatterns.Any(p => p.IsMatch(header.Value))
 					|| GetSpecialColumn(header.Value) != LimsSpecialColumn.None
 					|| normalized == NormalizeName(additionalFieldsName))
 					continue;
@@ -647,7 +662,17 @@ public sealed class LimsMasterBulkImporter
 			}
 
 			if (type is "decimal" or "numeric" or "money" or "smallmoney")
-				return decimal.TryParse(value, NumberStyles.Any, CultureInfo.InvariantCulture, out var d) ? d : null;
+			{
+				if (!decimal.TryParse(value, NumberStyles.Any, CultureInfo.InvariantCulture, out var d))
+					return null;
+
+				// Excel float noise (3.552713678800501E-15 for a zero balance) carries far more
+				// decimal places than the column; rounded to the column's scale here so SqlBulkCopy
+				// is never handed a value whose precision exceeds the destination.
+				return destinationColumn.Scale >= 0 && destinationColumn.Scale <= 28
+					? Math.Round(d, destinationColumn.Scale, MidpointRounding.AwayFromZero)
+					: d;
+			}
 
 			if (type is "float")
 				return double.TryParse(value, NumberStyles.Any, CultureInfo.InvariantCulture, out var dbl) ? dbl : null;
@@ -749,6 +774,51 @@ public sealed class LimsMasterBulkImporter
 		}
 
 		return best ?? throw new InvalidOperationException("No valid worksheet found in LIMS workbook.");
+	}
+
+	/// <summary>
+	/// The first sheet, in workbook order, whose name starts with <paramref name="prefix"/>
+	/// (compared on letters and digits only, case ignored). No header-score fallback: a workbook
+	/// without that sheet is an error rather than a guess at some other sheet, because the caller
+	/// is loading one specific sheet out of a multi-sheet master workbook.
+	/// </summary>
+	private static LimsWorksheetSelection SelectWorksheetByPrefix(
+		WorkbookPart workbookPart,
+		IReadOnlyList<string> sharedStrings,
+		string prefix,
+		List<LimsColumnMapping> schemaMappings,
+		List<SqlDestinationColumn> destinationColumns)
+	{
+		var sheet = FindSheetByPrefix(workbookPart, prefix)
+			?? throw new InvalidOperationException($"Workbook has no sheet whose name starts with '{prefix}'.");
+
+		var part = (WorksheetPart)workbookPart.GetPartById(sheet.Id!);
+		return InspectWorksheet(part, sheet.Name?.Value ?? string.Empty, sharedStrings, schemaMappings, destinationColumns);
+	}
+
+	/// <summary>
+	/// The name of the first sheet whose name starts with <paramref name="prefix"/>, or null when the
+	/// workbook has none. Lets a caller skip an optional sheet before anything is truncated.
+	/// </summary>
+	public static string? FindSheetNameByPrefix(string excelPath, string prefix)
+	{
+		if (string.IsNullOrWhiteSpace(excelPath) || !File.Exists(excelPath) || string.IsNullOrWhiteSpace(prefix))
+			return null;
+
+		using var document = SpreadsheetDocument.Open(excelPath, false);
+		var workbookPart = document.WorkbookPart;
+		return workbookPart == null ? null : FindSheetByPrefix(workbookPart, prefix)?.Name?.Value;
+	}
+
+	private static Sheet? FindSheetByPrefix(WorkbookPart workbookPart, string prefix)
+	{
+		var normalizedPrefix = NormalizeName(prefix);
+		if (normalizedPrefix.Length == 0)
+			return null;
+
+		return workbookPart.Workbook.Sheets?.Elements<Sheet>()
+			.FirstOrDefault(s => s.Id != null
+				&& NormalizeName(s.Name?.Value).StartsWith(normalizedPrefix, StringComparison.OrdinalIgnoreCase));
 	}
 
 	private static LimsWorksheetSelection InspectWorksheet(
@@ -916,6 +986,7 @@ SELECT
     c.name AS ColumnName,
     t.name AS SqlTypeName,
     c.max_length AS MaxLength,
+    c.scale AS Scale,
     c.is_identity AS IsIdentity,
     c.is_computed AS IsComputed
 FROM sys.columns c
@@ -940,7 +1011,8 @@ ORDER BY c.column_id;";
 				typeName,
 				maxLength,
 				Convert.ToBoolean(reader["IsIdentity"], CultureInfo.InvariantCulture),
-				Convert.ToBoolean(reader["IsComputed"], CultureInfo.InvariantCulture)));
+				Convert.ToBoolean(reader["IsComputed"], CultureInfo.InvariantCulture),
+				Convert.ToInt32(reader["Scale"], CultureInfo.InvariantCulture)));
 		}
 		return result;
 	}
@@ -1012,7 +1084,7 @@ ORDER BY c.column_id;";
 
 	private sealed record LimsWorksheetSelection(WorksheetPart WorksheetPart, string SheetName, int HeaderRowNumber, List<ExcelHeaderInfo> Headers, int MatchScore);
 	private sealed record ExcelHeaderInfo(int ColumnIndex, string Value);
-	private sealed record SqlDestinationColumn(string Name, string SqlTypeName, int MaxLength, bool IsIdentity, bool IsComputed);
+	private sealed record SqlDestinationColumn(string Name, string SqlTypeName, int MaxLength, bool IsIdentity, bool IsComputed, int Scale = -1);
 	private sealed record LimsLoadColumn(SqlDestinationColumn DestinationColumn, int? ExcelColumnIndex, LimsSpecialColumn SpecialColumn);
 	private sealed record LimsLoadPlan(
 		List<LimsLoadColumn> LoadColumns,
@@ -1071,6 +1143,11 @@ ORDER BY c.column_id;";
 					}
 				}
 
+				// For a header whose text changes from file to file ("As of 11/30/2026 - # of days ...").
+				var pattern = ReadString(col, "ExcelColPattern");
+				if (!string.IsNullOrWhiteSpace(pattern))
+					mapping.SourcePatterns.Add(new Regex(pattern.Trim(), RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)));
+
 				result.Add(mapping);
 			}
 
@@ -1118,6 +1195,13 @@ public sealed class LimsImportRequest
 	public string DestinationTable { get; set; } = "dbo.LIMSMaster";
 	public string? SchemaJsonPath { get; set; }
 	public string PreferredSheetName { get; set; } = "Masterfile";
+
+	/// <summary>
+	/// Load the first sheet whose name starts with this, and only that sheet: no fallback names and
+	/// no best-header-match guess. For a sheet whose name changes per file, such as Analyze
+	/// Pathology's "No Response Claim- Date (10206)". Overrides <see cref="PreferredSheetName"/>.
+	/// </summary>
+	public string? SheetNamePrefix { get; set; }
 	public int BatchSize { get; set; } = 50000;
 	public bool TruncateBeforeLoad { get; set; } = true;
 	public bool DisableNonClusteredIndexesDuringLoad { get; set; } = true;
@@ -1165,4 +1249,7 @@ public sealed class LimsColumnMapping
 {
 	public string DestinationName { get; set; } = string.Empty;
 	public List<string> SourceNames { get; set; } = new();
+
+	/// <summary>Header regexes from the schema's ExcelColPattern, tried when no SourceName matches exactly.</summary>
+	public List<Regex> SourcePatterns { get; set; } = new();
 }

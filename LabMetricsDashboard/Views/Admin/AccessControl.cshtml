@@ -1,0 +1,126 @@
+@{
+    ViewData["Title"] = "Access Control";
+}
+
+<link href="~/css/access-control.css" rel="stylesheet" asp-append-version="true" />
+
+<div class="container-fluid py-3 ac-page" id="acPage"
+     data-roles-url="@Url.Action("MenuRoles", "Admin")"
+     data-items-url="@Url.Action("MenuItems", "Admin")"
+     data-features-url="@Url.Action("MenuFeatures", "Admin")"
+     data-catalog-url="@Url.Action("ReportVisibilityCatalog", "Admin")"
+     data-role-menus-url="@Url.Action("RoleMenus", "Admin")"
+     data-role-features-url="@Url.Action("RoleFeatures", "Admin")"
+     data-save-url="@Url.Action("SaveAccessControl", "Admin")">
+
+    <div class="d-flex justify-content-between align-items-end flex-wrap gap-2 mb-3">
+        <div>
+            <h3 class="fw-bold mb-1"><i class="bi bi-shield-lock me-2"></i>Access Control</h3>
+            <div class="text-secondary">Choose a role, then set what it can open, see and do.</div>
+        </div>
+        <a class="btn btn-sm btn-outline-secondary" asp-controller="Admin" asp-action="MenuMaster"><i class="bi bi-list-nested me-1"></i>Menu Master</a>
+    </div>
+
+    <div id="acAlert" class="alert alert-danger d-none" role="alert"></div>
+
+    <div class="ac-layout">
+        <aside class="ac-card ac-roles">
+            <div class="ac-roles-head">
+                <label class="fw-semibold mb-2" for="acRoleSearch">Roles</label>
+                <input type="search" class="form-control form-control-sm" id="acRoleSearch" placeholder="Find a role" autocomplete="off" />
+            </div>
+            <div class="ac-role-list" id="acRoles"><div class="text-secondary small p-3">Loading...</div></div>
+        </aside>
+
+        <section class="ac-card ac-main">
+            <div class="ac-empty" id="acEmpty">
+                <i class="bi bi-person-badge"></i>
+                <div id="acEmptyText">Choose a role to see its access.</div>
+            </div>
+
+            <div id="acEditor" class="d-none">
+                <div class="ac-main-head">
+                    <h5 class="fw-bold mb-0" id="acRoleName"></h5>
+                    <div class="ac-note mt-2 d-none" id="acAdminNote">
+                        <i class="bi bi-info-circle me-1"></i>This role can open every page and always sees every report tab.
+                        Menu Mapping only decides what appears in its menu bar.
+                    </div>
+                </div>
+
+                <ul class="nav ac-tabs" role="tablist">
+                    <li class="nav-item" role="presentation">
+                        <button class="nav-link active" type="button" role="tab" data-bs-toggle="tab" data-bs-target="#acMenus" data-tab="menus" aria-controls="acMenus" aria-selected="true">
+                            <i class="bi bi-list-check"></i>Menu Mapping<span class="ac-count" data-count="menus"></span><span class="ac-dot" title="Unsaved changes"></span>
+                        </button>
+                    </li>
+                    <li class="nav-item" role="presentation">
+                        <button class="nav-link" type="button" role="tab" data-bs-toggle="tab" data-bs-target="#acFeatures" data-tab="features" aria-controls="acFeatures" aria-selected="false">
+                            <i class="bi bi-grid"></i>Other Screen Access<span class="ac-count" data-count="features"></span><span class="ac-dot" title="Unsaved changes"></span>
+                        </button>
+                    </li>
+                    <li class="nav-item" role="presentation">
+                        <button class="nav-link" type="button" role="tab" data-bs-toggle="tab" data-bs-target="#acReports" data-tab="reports" aria-controls="acReports" aria-selected="false">
+                            <i class="bi bi-eye"></i>Report Visibility<span class="ac-count" data-count="reports"></span><span class="ac-dot" title="Unsaved changes"></span>
+                        </button>
+                    </li>
+                </ul>
+
+                <div class="tab-content ac-body">
+                    <div class="tab-pane show active" id="acMenus" role="tabpanel">
+                        <div class="ac-tools">
+                            <input type="search" class="form-control form-control-sm" id="acMenuSearch" placeholder="Find a menu" aria-label="Find a menu" autocomplete="off" />
+                            <button class="btn btn-sm btn-outline-secondary" type="button" data-menu-all="1">Select all</button>
+                            <button class="btn btn-sm btn-outline-secondary" type="button" data-menu-all="">Clear all</button>
+                            <span class="text-secondary small">A user with several roles gets the menus of all of them.</span>
+                        </div>
+                        <div class="ac-menu-grid" id="acMenuGrid"></div>
+                    </div>
+
+                    <div class="tab-pane" id="acFeatures" role="tabpanel"></div>
+
+                    <div class="tab-pane" id="acReports" role="tabpanel">
+                        <div class="ac-tools">
+                            <span class="text-secondary small flex-grow-1">
+                                <strong>Default</strong> keeps the page's normal behaviour. If a user has several roles, <strong>Visible</strong> or <strong>Allow</strong> on any of them wins.
+                                <span class="d-none" id="acLabUserNote">Lab User stays view-only whatever is set here.</span>
+                            </span>
+                            <button class="btn btn-sm btn-outline-secondary" type="button" id="acReportsReset">Reset all pages to Default</button>
+                        </div>
+                        <div class="ac-report-pages" id="acReportPages" role="group" aria-label="Report page"></div>
+                        <div id="acReportBody"></div>
+                    </div>
+                </div>
+
+                <div class="ac-savebar">
+                    <div class="ac-status" id="acStatus" role="status"></div>
+                    <button class="btn btn-link btn-sm text-secondary" type="button" id="acDiscard">Discard changes</button>
+                    <button class="btn btn-outline-primary" type="button" id="acSaveTab"></button>
+                    <button class="btn btn-primary" type="button" id="acSaveAll"><i class="bi bi-save me-1"></i>Save all changes</button>
+                </div>
+            </div>
+        </section>
+    </div>
+</div>
+
+<div class="modal fade" id="acLeave" tabindex="-1" aria-labelledby="acLeaveTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="acLeaveTitle">Save your changes?</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">You have unsaved changes for <strong id="acLeaveRole"></strong>.</div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-link text-secondary me-auto" data-bs-dismiss="modal">Keep editing</button>
+                <button type="button" class="btn btn-outline-danger" id="acLeaveDiscard">Discard</button>
+                <button type="button" class="btn btn-primary" id="acLeaveSave">Save all changes</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+@Html.AntiForgeryToken()
+
+@section Scripts {
+    <script nonce='@Context.Items["CspNonce"]' src="~/js/access-control.js" asp-append-version="true"></script>
+}

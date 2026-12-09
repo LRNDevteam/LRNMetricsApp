@@ -22,7 +22,7 @@ public sealed class RevenueAnalysisWriterTests
     private static readonly string[] ClaimColumns =
     [
         "ClaimID", "AccessionNumber", "DateofService", "ChargeEnteredDate", "FirstBilledDate", "CheckDate", "Panelname",
-        "Payer_Code", "PayerType", "PayerName", "ClinicName", "SalesRepname", "ReferringProvider", "PatientID", "ClaimStatus",
+        "Payer_Code", "PayerType", "PayerName", "PayerName_Raw", "ClinicName", "SalesRepname", "ReferringProvider", "PatientID", "ClaimStatus",
         "DenialCode", "ChargeAmount", "InsurancePayment", "PatientPayment", "TotalPayments", "TotalAdjustments",
         "InsuranceBalance", "PatientBalance"
     ];
@@ -30,20 +30,22 @@ public sealed class RevenueAnalysisWriterTests
     private static readonly string[] LineColumns =
     [
         "ClaimID", "DateofService", "PostingDate", "CPTCode", "Units", "Modifier", "Panelname", "ReferringProvider",
-        "ChargeAmount", "InsurancePayment", "PatientPayment", "TotalPayments", "TotalAdjustments", "InsuranceBalance", "PatientBalance"
+        "ChargeAmount", "InsurancePayment", "PatientPayment", "TotalPayments", "TotalAdjustments", "InsuranceBalance", "PatientBalance",
+        "PayStatus", "DenialClassification"
     ];
 
     private static object?[] Claim(string id, string dos, string status, string denial, decimal ch, decimal ip, decimal pp, decimal adj,
         decimal ib, decimal pb, string payerType = "Commercial", string payer = "Aetna", string clinic = "Clinic A") =>
     [
-        id, "ACC" + id, dos, dos, dos, "2026-03-01", "UTI Panel", "AET", payerType, payer, clinic, "Rep One", "Dr Smith", "P" + id,
+        id, "ACC" + id, dos, dos, dos, "2026-03-01", "UTI Panel", "AET", payerType, payer, payer + " RAW", clinic, "Rep One", "Dr Smith", "P" + id,
         status, denial, ch.ToString(), ip.ToString(), pp.ToString(), (ip + pp).ToString(), adj.ToString(), ib.ToString(), pb.ToString()
     ];
 
-    private static object?[] Line(string id, string cpt, string mods, decimal ch, decimal tp, decimal adj, decimal ib) =>
+    private static object?[] Line(string id, string cpt, string mods, decimal ch, decimal tp, decimal adj, decimal ib, string? cls = null) =>
     [
         id, "2026-01-15", "03/02/2026", cpt, "1", mods, "UTI Panel", "Dr Smith",
-        ch.ToString(), tp.ToString(), "0", tp.ToString(), adj.ToString(), ib.ToString(), "0"
+        ch.ToString(), tp.ToString(), "0", tp.ToString(), adj.ToString(), ib.ToString(), "0",
+        tp > 0 ? "Partially Paid" : adj > 0 ? "Adjusted" : "Denied", cls
     ];
 
     private static RevenueAnalysisDataset BuildDataset()
@@ -60,9 +62,9 @@ public sealed class RevenueAnalysisWriterTests
         data.AddClaim(Claim("C7", "2023-05-01", "Fully Paid", "", 100, 100, 0, 0, 0, 0));       // outside the DOS window
 
         data.BeginLines(LineColumns);
-        data.AddLine(Line("C2", "87798", "59, 91", 300, 100, 50, 150));
+        data.AddLine(Line("C2", "87798", "59, 91", 300, 100, 50, 150, "Duplicate Claim"));
         data.AddLine(Line("C1", "80305", "QW", 300, 250, 50, 0));
-        data.AddLine(Line("C2", "87481.00", "", 200, 0, 0, 200));
+        data.AddLine(Line("C2", "87481.00", "", 200, 0, 0, 200, "Duplicate Claim; Authorization Denial"));
         data.AddLine(Line("C3", "0240U", "", 400, 0, 0, 400));
         data.AddLine(Line("ZZ", "80305", "", 10, 0, 0, 10));                                   // no such claim
         return data;
@@ -159,17 +161,43 @@ public sealed class RevenueAnalysisWriterTests
         Assert.Equal("16", Cat("dcode", 2));
         Assert.Equal("Claims Edits Related Issues", Cat("dcat", 2));
         Assert.Equal("Uncategorized denial code", Cat("dcat", 1));
-        Assert.Equal("Patient Only", Cat("bm", 4));
+        Assert.Equal("Authorization Denial; Duplicate Claim", Cat("dclass", 1));   // distinct across the claim's lines
+        Assert.Equal("", Cat("dclass", 2));
+        Assert.Equal("Self Pay", Cat("bm", 4));
+        Assert.Equal("Insurance", Cat("bm", 0));
+        Assert.Equal("Aetna RAW", Cat("payer", 0));                          // PayerName_Raw, not PayerName
+
+        int Flag(string field, int claim) => root.GetProperty(field)[claim].GetInt32();
+        Assert.Equal([1, 0, 0, 0, 0, 0], Enumerable.Range(0, 6).Select(i => Flag("fp", i)));   // only "Fully Paid"
+        Assert.Equal([0, 1, 1, 0, 0, 0], Enumerable.Range(0, 6).Select(i => Flag("den", i)));  // status + denial code
 
         using var lines = JsonDocument.Parse(Blob(html, "line-blob"));
         var ci = lines.RootElement.GetProperty("ci").EnumerateArray().Select(x => x.GetInt32()).ToArray();
         Assert.Equal(ci.OrderBy(x => x), ci);                               // grouped by claim
         Assert.Equal(Enumerable.Range(0, 6), ci.Distinct());                // every claim has a line (zero line added)
+        var ps = lines.RootElement.GetProperty("ps").GetProperty("d").EnumerateArray().Select(x => x.GetString()).ToArray();
+        Assert.Contains("Paid", ps);                                        // "Partially Paid" rolls up to Paid
+        Assert.Contains("Denied", ps);
 
         var b64 = Blob(html, "lineexport-blob");
         using var gz = new GZipStream(new MemoryStream(Convert.FromBase64String(b64)), CompressionMode.Decompress);
         using var export = await JsonDocument.ParseAsync(gz);
         Assert.Equal(ci.Length, export.RootElement.GetProperty("ci").GetArrayLength());
+    }
+
+    [Theory]
+    [InlineData("Fully Denied", true)]
+    [InlineData("Partially Denied", true)]
+    [InlineData("Partially Paid", false)]        // a denial, but not in the monthly denial rate
+    [InlineData("Partially Adjusted", false)]
+    [InlineData("Fully Paid", false)]
+    public void Monthly_denial_rate_counts_fully_and_partially_denied_only(string status, bool expected)
+    {
+        var data = new RevenueAnalysisDataset(new DateOnly(2025, 1, 1), new DateOnly(2026, 12, 31), 10);
+        data.BeginClaims(ClaimColumns);
+        data.AddClaim(Claim("C1", "2026-01-15", status, "CO-45", 100, 0, 0, 0, 100, 0));
+        var c = data.Claims[0];
+        Assert.Equal(expected, RevenueAnalysisHtmlWriter.IsFullyOrPartiallyDenied(c, RevenueAnalysisHtmlWriter.ArCategory(c, true)));
     }
 
     [Fact]

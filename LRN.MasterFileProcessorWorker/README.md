@@ -300,7 +300,7 @@ Both channels are **off**. Each has exactly one switch in `appsettings.json`:
 
 | Channel | Switch | State | Notes |
 | --- | --- | --- | --- |
-| Teams | `Notifications:Teams:Enabled` | `true` | Webhook URL comes from the vault secret `Notifications--Teams--WebhookUrl`. |
+| Teams | `Notifications:Teams:Enabled` | `true` | One message per successful run and per failed run; skipped runs (no file found, file locked) send none. Webhook URL comes from the vault secret `Notifications--Teams--WebhookUrl`. |
 | Email | `Notifications:Email:Enabled` | `false` | Graph `sendMail`; the send is not implemented yet. |
 
 SMTP has been removed - `MailKit` is gone and so is `SmtpEmailNotifier`, because the tenant is

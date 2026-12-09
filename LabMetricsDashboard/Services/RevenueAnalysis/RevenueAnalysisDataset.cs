@@ -20,7 +20,8 @@ internal static class RaColumns
     public static readonly string[] Panel = ["Panelname", "PanelName"];
     public static readonly string[] PayerCode = ["Payer_Code", "Payer_Common_Code", "PayerCode"];
     public static readonly string[] PayerType = ["PayerType", "PlanType", "Payer_Group_Code"];
-    public static readonly string[] Payer = ["PayerName", "PayerName_Raw"];
+    // The payer as billed (PayerName_Raw), per the Reporting Team logic; PayerName only when a lab lacks it.
+    public static readonly string[] Payer = ["PayerName_Raw", "PayerName"];
     public static readonly string[] Clinic = ["ClinicName", "Facility", "Clinic"];
     public static readonly string[] SalesRep = ["SalesRepname", "SalesRepName", "SalesRep"];
     public static readonly string[] Referring = ["ReferringProvider", "OrderingProvider", "ReferringPhysician"];
@@ -40,6 +41,9 @@ internal static class RaColumns
     public static readonly string[] Cpt = ["CPTCode", "CPT", "CptCode"];
     public static readonly string[] Units = ["Units"];
     public static readonly string[] Modifier = ["Modifier", "Modifiers"];
+    public static readonly string[] PayStatus = ["PayStatus", "Pay_Status"];
+    /// <summary>Filled by the Master File Processor; older snapshots and labs not re-imported since lack it.</summary>
+    public static readonly string[] DenialClass = ["DenialClassification"];
 
     private static readonly string[][] Shared =
     [
@@ -52,7 +56,7 @@ internal static class RaColumns
         .SelectMany(a => a).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
     public static readonly IReadOnlyList<string> LineLevel = Shared
-        .Concat([Posting, Cpt, Units, Modifier])
+        .Concat([Posting, Cpt, Units, Modifier, PayStatus, DenialClass])
         .SelectMany(a => a).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 }
 
@@ -189,6 +193,9 @@ internal sealed class RaClaim
     public string Panel = "", PayerCode = "", PayerType = "", Payer = "", Clinic = "", SalesRep = "",
         Referring = "", PatientId = "", Status = "", DenialRaw = "";
     public double Ch, Tp, Ip, Pp, Adj, Pb, Ib;
+
+    /// <summary>The distinct DenialClassification values of the claim's lines; null when none has one.</summary>
+    public SortedSet<string>? DenialClasses;
 }
 
 internal sealed class RaLine
@@ -197,6 +204,9 @@ internal sealed class RaLine
     public int? Pd, Dos;
     public double Ch, Tp, Ip, Pp, Adj, Pb, Ib, Units;
     public string Cpt = "", Mods = "", Panel = "", Referring = "";
+
+    /// <summary>Line Pay Status rolled up to Paid / Adjusted / Denied (others kept as written).</summary>
+    public string PayStatus = "";
 }
 
 /// <summary>
@@ -299,7 +309,7 @@ internal sealed class RevenueAnalysisDataset
 
     // ---------------------------------------------------------------- lines
     private int _lId, _lAcc, _lDos, _lPost, _lPanel, _lRef, _lCh, _lIp, _lPp, _lTp, _lIa, _lPa, _lTa, _lIb, _lPb, _lTb,
-        _lCpt, _lUnits, _lMod;
+        _lCpt, _lUnits, _lMod, _lPay, _lClass;
 
     public void BeginLines(IReadOnlyList<string> columns)
     {
@@ -310,7 +320,9 @@ internal sealed class RevenueAnalysisDataset
         _lTp = m.Find(RaColumns.TotPay); _lIa = m.Find(RaColumns.InsAdj); _lPa = m.Find(RaColumns.PatAdj);
         _lTa = m.Find(RaColumns.TotAdj); _lIb = m.Find(RaColumns.InsBal); _lPb = m.Find(RaColumns.PatBal);
         _lTb = m.Find(RaColumns.TotBal); _lCpt = m.Find(RaColumns.Cpt); _lUnits = m.Find(RaColumns.Units);
-        _lMod = m.Find(RaColumns.Modifier);
+        _lMod = m.Find(RaColumns.Modifier); _lPay = m.Find(RaColumns.PayStatus);
+        _lClass = m.Find(RaColumns.DenialClass);
+        if (_lPay < 0) Warnings.Add("Line Level has no PayStatus column - CPT Paid % falls back to payments ÷ charges.");
 
         if (_lId < 0 && _lAcc < 0)
             throw new InvalidOperationException("The Line Level data has neither a ClaimID nor an AccessionNumber column.");
@@ -340,12 +352,17 @@ internal sealed class RevenueAnalysisDataset
             Mods = NormalizeModifiers(RaValue.Text(r, _lMod)),
             Panel = RaValue.Text(r, _lPanel),
             Referring = RaValue.Text(r, _lRef),
+            PayStatus = NormalizePayStatus(RaValue.Text(r, _lPay)),
         };
         ReadAmounts(r, _lCh, _lIp, _lPp, _lTp, _lIa, _lPa, _lTa, _lIb, _lPb, _lTb,
             out l.Ch, out l.Ip, out l.Pp, out l.Tp, out l.Adj, out l.Ib, out l.Pb);
         var units = RaValue.Money(r, _lUnits);
         l.Units = units > 0 ? units : (l.Cpt.Length > 0 ? 1 : 0);
         Lines.Add(l);
+
+        // A line with several denial codes holds several classifications, "; " between them.
+        foreach (var cls in RaValue.Text(r, _lClass).Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            (Claims[ci].DenialClasses ??= new SortedSet<string>(StringComparer.OrdinalIgnoreCase)).Add(cls);
     }
 
     /// <summary>
@@ -373,6 +390,17 @@ internal sealed class RevenueAnalysisDataset
         var s = raw.Trim().ToUpperInvariant();
         if (s.EndsWith(".00", StringComparison.Ordinal)) s = s[..^3];
         return s;
+    }
+
+    /// <summary>"Paid" / "Partially Paid" -> Paid, "Adjusted" / "Fully Adjusted" -> Adjusted, "Denied" -> Denied.</summary>
+    internal static string NormalizePayStatus(string raw)
+    {
+        var s = raw.Trim().ToLowerInvariant();
+        if (s.Length == 0) return "";
+        if (s.Contains("denied") || s.Contains("denial")) return "Denied";
+        if (s.Contains("paid") && !s.Contains("unpaid") && !s.Contains("not paid")) return "Paid";
+        if (s.Contains("adjust")) return "Adjusted";
+        return raw.Trim();
     }
 
     /// <summary>"59, 91" / "59;QW" / "59 XU" -> "59|91". Single letters are diagnosis pointers, not modifiers.</summary>

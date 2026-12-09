@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using LRN.ReportsApi.Services.ArWorkbench;
 using LRN.ReportsApi.Services.UserMail;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.SqlClient;
@@ -9,7 +10,8 @@ namespace LRN.ReportsApi.Controllers;
 /// User invitation email and the sent-mail log for LRN Metrics Admin > Users. Called server-side by
 /// LabMetricsDashboard with the signed-in admin's workflow JWT (same pattern as /api/menu); the AR
 /// Workbench uses the same service through /api/ar-workbench/users/*. Behind the JWT gate in
-/// Program.cs, and limited here to the full admin roles (Admin, Super Admin, LRN Admin).
+/// Program.cs, and limited here to the full admin roles (Admin, Super Admin, LRN Admin). A Lab Admin
+/// may send invitations only, to users in their own labs.
 /// </summary>
 [ApiController]
 [Route("api/user-mail")]
@@ -39,7 +41,7 @@ public sealed class UserMailController : ControllerBase
     [HttpPost("invitations/{labUserId:int}")]
     public async Task<ActionResult> SendInvitation([FromRoute] int labUserId, [FromBody] SendInvitationRequest? request, CancellationToken ct)
     {
-        if (!IsFullAdmin()) return Forbidden();
+        if (!IsFullAdmin() && !await IsLabAdminOfAsync(labUserId, ct)) return Forbidden();
         var app = UserMailApplications.Normalize(request?.Application) ?? UserMailApplications.LrnMetrics;
         try
         {
@@ -103,9 +105,22 @@ public sealed class UserMailController : ControllerBase
         return email is null ? NotFound(new { message = "That email was not found." }) : Ok(email);
     }
 
-    private bool IsFullAdmin() => User.Claims
+    private bool IsFullAdmin() => RoleKeys().Any(FullAdminRoles.Contains);
+
+    private IEnumerable<string> RoleKeys() => User.Claims
         .Where(c => c.Type == ClaimTypes.Role || string.Equals(c.Type, "role", StringComparison.OrdinalIgnoreCase) || string.Equals(c.Type, "roles", StringComparison.OrdinalIgnoreCase))
-        .Any(c => FullAdminRoles.Contains(c.Value.Replace(" ", string.Empty).ToUpperInvariant()));
+        .Select(c => c.Value.Replace(" ", string.Empty).ToUpperInvariant());
+
+    /// <summary>Same reach as LRN Metrics AdminController.UserScopeErrorAsync: not an administrator, and in the caller's labs (or in none yet).</summary>
+    private async Task<bool> IsLabAdminOfAsync(int labUserId, CancellationToken ct)
+    {
+        if (!RoleKeys().Contains("LABADMIN") || !int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var callerId)) return false;
+        var target = await _repository.GetTargetAsync(labUserId, ct);
+        if (target is null || target.RoleNames.Any(ArWorkbenchUserRules.IsSiteAdminRole)) return false;
+        if (target.LabIds.Count == 0) return true;
+        var caller = await _repository.GetTargetAsync(callerId, ct);
+        return caller is not null && target.LabIds.Any(caller.LabIds.Contains);
+    }
 
     private string UserName() => User.FindFirstValue(ClaimTypes.Name) ?? User.FindFirstValue("name") ?? "admin";
 

@@ -331,7 +331,7 @@
                     <span>Sign in with Microsoft</span>
                 </a>
                 <div class="login-hint">LRN staff: your organization account, with MFA</div>
-                <div class="login-divider"><span>or use your LRN username</span></div>
+                <div class="login-divider"><span>or use your email address</span></div>
             }
 
             @* Keep the login POST on the exact origin that served this page. *@
@@ -340,11 +340,11 @@
                 <input type="hidden" name="returnUrl" value="@(ViewData["ReturnUrl"] as string)" />
 
                 <div class="mb-3">
-                    <label class="form-label" for="UserName">Username</label>
+                    <label class="form-label" for="UserName">Email address</label>
                     <div class="input-group">
-                        <span class="input-group-text"><i class="bi bi-person-fill"></i></span>
+                        <span class="input-group-text"><i class="bi bi-envelope-fill"></i></span>
                         <input asp-for="UserName" id="UserName" class="form-control"
-                               placeholder="Enter your username" required autofocus
+                               placeholder="Enter your email address" required autofocus
                                autocomplete="username" />
                     </div>
                     <span asp-validation-for="UserName" class="text-danger small"></span>

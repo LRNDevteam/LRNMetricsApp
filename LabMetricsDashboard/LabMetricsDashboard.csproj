@@ -1,3 +1,4 @@
+
 <Project Sdk="Microsoft.NET.Sdk.Web">
 
   <PropertyGroup>
@@ -80,6 +81,17 @@
     <Compile Remove="Services\ProductionReportExcelExportBuilder.cs" />
     <Compile Remove="Services\SqlProductionReportRepository.cs" />
     <Compile Remove="Services\WeekRangeHelper.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Lab Mapping Manager: the worker's own mapping model, common schemas and SQL field mappings. Compiled
+         and embedded from the worker's folder (which references no other project) so the two cannot disagree. -->
+    <Compile Include="..\LRN.MasterFileProcessorWorker\ExcelValidation\ColumnSchema.cs;..\LRN.MasterFileProcessorWorker\ExcelValidation\BuiltInSourceAliases.cs"
+             LinkBase="Services\LabMapping\Worker" />
+    <EmbeddedResource Include="..\LRN.MasterFileProcessorWorker\Schemas\ClaimLevel.schema.json;..\LRN.MasterFileProcessorWorker\Schemas\LineLevel.schema.json"
+                      LogicalName="LabMapping.Common.%(Filename)%(Extension)" WithCulture="false" />
+    <EmbeddedResource Include="..\LRN.MasterFileProcessorWorker\Schemas\LabMappings\*.json"
+                      LogicalName="LabMapping.Lab.%(Filename)%(Extension)" WithCulture="false" />
   </ItemGroup>
 
   <ProjectExtensions><VisualStudio><UserProperties /></VisualStudio></ProjectExtensions>

@@ -249,6 +249,9 @@ public sealed class PayerMasterAuditEntryDto
 
 public sealed class PayerMasterAuditQuery
 {
+    /// <summary>Labs the caller may see; null for every lab. Set by the controller from the token, never from the request.</summary>
+    [Microsoft.AspNetCore.Mvc.ModelBinding.BindNever]
+    public IReadOnlyList<int>? AllowedLabIds { get; set; }
     public string? Master { get; set; }
     public string? ActionType { get; set; }
     public string? Search { get; set; }

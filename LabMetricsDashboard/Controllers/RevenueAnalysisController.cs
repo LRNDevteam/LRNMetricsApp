@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.IO.Compression;
+using LabMetricsDashboard.Filters;
 using LabMetricsDashboard.Models;
 using LabMetricsDashboard.Services;
 using LabMetricsDashboard.Services.RevenueAnalysis;
@@ -108,6 +109,7 @@ public sealed class RevenueAnalysisController : Controller
         }
 
         vm.Recent = _service.ListForLab(labKey);
+        vm.DeletableTokens = vm.Recent.Where(m => CanDelete(User, m)).Select(m => m.Token).ToHashSet();
         return View(vm);
     }
 
@@ -231,6 +233,30 @@ public sealed class RevenueAnalysisController : Controller
             "text/html; charset=utf-8", meta!.DownloadFileName);
     }
 
+    /// <summary>Who may delete a built dashboard: the person who built it, an admin, or a Lab Admin of its lab.</summary>
+    internal static bool CanDelete(System.Security.Claims.ClaimsPrincipal user, RevenueAnalysisMeta meta) =>
+        MenuAccessFilter.IsFullAdmin(user)
+        || MenuAccessFilter.IsLabAdmin(user)
+        || (user.Identity?.Name?.Trim() is { Length: > 0 } name
+            && string.Equals(name, meta.GeneratedBy, StringComparison.OrdinalIgnoreCase));
+
+    // POST /RevenueAnalysis/Delete
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public IActionResult Delete(string? token)
+    {
+        var meta = _service.GetMeta(token ?? "");
+        if (meta is null) return Json(new { ok = true });   // already expired or deleted
+        if (!CanSeeLab(meta.LabKey) || !CanDelete(User, meta))
+            return Json(new { ok = false, error = "Only the person who built this dashboard or an admin can delete it." });
+        if (!_service.Delete(meta.Token))
+            return Json(new { ok = false, error = "The dashboard is in use right now. Try again in a moment." });
+
+        _logger.LogInformation("Revenue Analysis {Token} for {Lab} (built by {Builder}) deleted by {User}.",
+            meta.Token, meta.LabKey, meta.GeneratedBy, CurrentUser);
+        return Json(new { ok = true });
+    }
+
     private (RevenueAnalysisMeta? Meta, string? Path, IActionResult? Denied) Resolve(string token)
     {
         var meta = _service.GetMeta(token);
@@ -260,5 +286,6 @@ public sealed class RevenueAnalysisIndexViewModel
     public DateOnly DefaultFrom { get; set; }
     public DateOnly DefaultTo { get; set; }
     public IReadOnlyList<RevenueAnalysisMeta> Recent { get; set; } = [];
+    public HashSet<string> DeletableTokens { get; set; } = [];
     public string? Error { get; set; }
 }

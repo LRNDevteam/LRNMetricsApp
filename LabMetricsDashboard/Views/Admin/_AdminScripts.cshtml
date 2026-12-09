@@ -241,7 +241,7 @@
     const frmCreateUser = document.getElementById('frmCreateUserModal') || document.getElementById('frmCreateUser') || document.getElementById('frmCreateUserPage') || document.getElementById('frmCreateUserPageOnly') || document.getElementById('frmCreateUser');
     if (frmCreateUser){
         function clearCreateUserValidation(){
-            ['createUserUserName','createUserPassword','createUserConfirm','createUserEmail','createUserMobile','createUserRole','createUserLab'].forEach(id=>{
+            ['createUserPassword','createUserConfirm','createUserEmail','createUserMobile','createUserRole','createUserLab'].forEach(id=>{
                 const el = document.getElementById(id);
                 if (!el) return;
                 el.classList.remove('is-invalid');
@@ -257,13 +257,11 @@
         function validateCreateUserForm(){
             clearCreateUserValidation();
             let ok = true;
-            const user = document.getElementById('createUserUserName');
             const email = document.getElementById('createUserEmail');
             const role = document.getElementById('createUserRole');
             const lab = document.getElementById('createUserLab');
 
             // No password on create: the invitation email (one-time password + link) goes to this address.
-            if (!user || !user.value.trim()) { if(user){ user.classList.add('is-invalid'); } const fb = document.getElementById('createUserUserNameFeedback'); if(fb) fb.textContent = 'UserName is required'; ok = false; }
             if (email && !email.value.trim()) { email.classList.add('is-invalid'); const fb = document.getElementById('createUserEmailFeedback'); if(fb) fb.textContent = 'Email is required - the invitation is sent there'; ok = false; }
             else if (email && !validateEmailLive()) ok = false;
             if (role && (!role.value || role.value === '')) { role.classList.add('is-invalid'); const fb = document.getElementById('createUserRoleFeedback'); if(fb) fb.textContent = 'Role is required'; ok = false; }
@@ -536,7 +534,6 @@ $(function(){
         if ($form.data('createUserWired')) return;
         $form.data('createUserWired', true);
 
-        var $user = $form.find('#createUserUserName, [name="NewUser.UserName"]');
         var $pwd = $form.find('#createUserPassword, [name="NewUserPassword"]');
         var $conf = $form.find('#createUserConfirm, [name="NewUserConfirmPassword"]');
         var $email = $form.find('#createUserEmail, [name="NewUser.Email"]');
@@ -573,7 +570,6 @@ $(function(){
 
         $form.on('submit', function(e){
             var ok = true;
-            if ($user.length && !($.trim($user.val()||''))) ok = false;
             if ($pwd.length && (($pwd.val()||'').toString().length < 8)) ok = false;
             if (!validateConfirm()) ok = false;
             if (!validateEmail()) ok = false;

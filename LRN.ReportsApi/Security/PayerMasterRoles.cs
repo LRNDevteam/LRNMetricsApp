@@ -34,6 +34,21 @@ public static class PayerMasterRoles
     public static bool LabRequiresApproval(ClaimsPrincipal u) => IsReportsAnalyst(u) && !IsLrnAdmin(u) && !IsReportsManager(u);
     public static bool CanApproveLab(ClaimsPrincipal u) => IsLrnAdmin(u) || IsReportsManager(u);
 
+    /// <summary>
+    /// The labs whose Master Values rows the caller may read: null (every lab) for the Master Values roles,
+    /// otherwise the token's lab_id claims - a role such as Lab Admin that is only mapped to a page in Role
+    /// Menu Mapping sees its own labs. Never taken from the request.
+    /// </summary>
+    public static IReadOnlyList<int>? LabScope(ClaimsPrincipal u)
+        => CanViewLab(u) || CanViewPolicy(u)
+            ? null
+            : u.Claims
+                .Where(c => string.Equals(c.Type, "lab_id", StringComparison.OrdinalIgnoreCase))
+                .Select(c => int.TryParse(c.Value, out var id) ? id : 0)
+                .Where(id => id > 0)
+                .Distinct()
+                .ToList();
+
     public static IReadOnlyList<string> RoleNames(ClaimsPrincipal u)
         => u.Claims
             .Where(c => c.Type == ClaimTypes.Role || c.Type is "role" or "roles")

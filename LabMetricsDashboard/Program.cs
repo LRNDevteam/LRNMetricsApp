@@ -601,7 +601,7 @@ builder.Services.Configure<HybridAuthOptions>(o =>
     o.RevalidateMinutes = hybridAuth.RevalidateMinutes;
 });
 builder.Services.AddScoped<LrnSignInService>();
-// Emailed one-time code on every password sign-in of an external AR Workbench user (LoginCode section).
+// Emailed one-time code on every password sign-in (LoginCode section).
 builder.Services.Configure<LoginCodeOptions>(builder.Configuration.GetSection(LoginCodeOptions.Section));
 builder.Services.AddScoped<ILoginCodeRepository, SqlLoginCodeRepository>();
 // First-login password page for users invited from AR Workbench User Management.
@@ -665,6 +665,11 @@ builder.Services.AddScoped<IMasterProcessorRerunRepository, SqlMasterProcessorRe
 builder.Services.AddScoped<IDenialCategoryMasterRepository, SqlDenialCategoryMasterRepository>();
 // Master Values > Fees Schedule Import (LRNMaster.dbo.FeeSchedule): the AR Workbench's Revenue Expectation rates.
 builder.Services.AddScoped<IFeeScheduleRepository, SqlFeeScheduleRepository>();
+// Admin > Lab Mapping Manager: the Excel headers each lab's master files are read with (LRNMaster.dbo.LabMapping*).
+builder.Services.AddScoped<LabMetricsDashboard.Services.LabMapping.ILabMappingRepository,
+    LabMetricsDashboard.Services.LabMapping.SqlLabMappingRepository>();
+builder.Services.AddScoped<LabMetricsDashboard.Services.LabMapping.LabMappingAccessService>();
+builder.Services.AddSingleton<LabMetricsDashboard.Services.LabMapping.LabMappingTargetResolver>();
 builder.Services.AddScoped<IDenialDatabaseRerunRepository, SqlDenialDatabaseRerunRepository>();
 // Master Values > Master Data Snapshots: the weekly Parquet snapshot index (LRNMaster.dbo.ReportSnapshotRun / File).
 builder.Services.AddScoped<IMasterDataSnapshotRepository, SqlMasterDataSnapshotRepository>();

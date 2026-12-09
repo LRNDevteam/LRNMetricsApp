@@ -12,7 +12,7 @@ public interface ILoginCodeService
 {
     /// <summary>
     /// Issues a NEW one-time sign-in code for the user (earlier codes stop working), emails it and logs
-    /// the email (code redacted). Called by LRN Metrics at every sign-in of an external user, after
+    /// the email (code redacted). Called by LRN Metrics at every password sign-in, after
     /// their password was accepted. Never throws.
     /// </summary>
     Task<LoginCodeResult> SendAsync(int labUserId, string? ipAddress, CancellationToken ct);
@@ -60,9 +60,10 @@ public sealed class LoginCodeService : ILoginCodeService
             var expires = DateTime.UtcNow.AddMinutes(minutes);
             var challengeId = await _repository.CreateLoginCodeAsync(labUserId, ArWorkbenchUserRules.HashPassword(code), expires, ct);
 
-            var html = BuildHtml(target.UserName, code, minutes, ipAddress, o.AllSupportEmails());
+            var application = target.RoleNames.Any(ArWorkbenchUserRules.IsWorkbenchRole) ? UserMailApplications.ArWorkbench : UserMailApplications.LrnMetrics;
+            var html = BuildHtml(target.UserName, code, minutes, ipAddress, o.AllSupportEmails(), application);
             var (sent, sendError) = await _mail.SendAsync(email, subject, html, ct);
-            await EmailLogWriter.TryWriteAsync(_repository, _logger, UserMailApplications.ArWorkbench, EmailTypes.LoginCode, [email], SafeSender(), subject,
+            await EmailLogWriter.TryWriteAsync(_repository, _logger, application, EmailTypes.LoginCode, [email], SafeSender(), subject,
                 html.Replace(code, "••••••", StringComparison.Ordinal), sent ? null : sendError ?? "Email could not be sent.", "sign-in", labUserId, target.UserName);
 
             if (!sent)
@@ -101,8 +102,10 @@ public sealed class LoginCodeService : ILoginCodeService
         return $"{Keep(local, 2)}@{Keep(host, 2)}{tld}";
     }
 
-    internal static string BuildHtml(string userName, string code, int minutes, string? ipAddress, IReadOnlyList<string> supportEmails)
+    internal static string BuildHtml(string userName, string code, int minutes, string? ipAddress, IReadOnlyList<string> supportEmails,
+        string application = UserMailApplications.ArWorkbench)
     {
+        var product = application == UserMailApplications.ArWorkbench ? "LRN AR Workbench" : "LRN Metrics";
         static string E(string? s) => WebUtility.HtmlEncode(s ?? string.Empty);
         var links = supportEmails.Select(s => $"<a href=\"mailto:{E(s)}\" style=\"color:#1f4e79;\">{E(s)}</a>").ToList();
         var support = links.Count switch
@@ -122,7 +125,7 @@ public sealed class LoginCodeService : ILoginCodeService
 <table role=""presentation"" width=""600"" cellpadding=""0"" cellspacing=""0"" style=""max-width:600px;width:100%;background:#ffffff;border:1px solid #dde3ea;border-radius:8px;"">
 <tr><td style=""background:#1f4e79;padding:20px 32px;border-radius:8px 8px 0 0;"">
   <span style=""color:#ffffff;font-size:20px;font-weight:600;"">Lab Revenue Navigator</span><br>
-  <span style=""color:#c9d8e8;font-size:13px;"">LRN AR Workbench</span>
+  <span style=""color:#c9d8e8;font-size:13px;"">{E(product)}</span>
 </td></tr>
 <tr><td style=""padding:28px 32px 8px;font-size:15px;line-height:1.55;"">
   <p style=""margin:0 0 16px;"">Dear User,</p>

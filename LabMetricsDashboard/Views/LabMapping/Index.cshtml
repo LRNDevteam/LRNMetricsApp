@@ -1,0 +1,211 @@
+@using LabMetricsDashboard.Models
+@model LabMappingPageViewModel
+@{
+    ViewData["Title"] = "Lab Mapping Manager";
+}
+
+<div class="mb-3">
+    <h4 class="mb-0"><i class="bi bi-diagram-3"></i> Lab Mapping Manager</h4>
+    <small class="text-muted">Which Excel column in a lab's master file feeds each database column.</small>
+</div>
+
+@if (Model.SetupError is not null)
+{
+    <div class="alert alert-warning">@Model.SetupError</div>
+}
+else if (Model.Labs.Count == 0)
+{
+    <div class="alert alert-info">No lab mappings are available to you.</div>
+}
+else
+{
+    <div id="lm-page"
+         data-mapping-url="@Url.Action("Mapping", "LabMapping")"
+         data-version-url="@Url.Action("VersionJson", "LabMapping")"
+         data-diff-url="@Url.Action("Diff", "LabMapping")"
+         data-audit-url="@Url.Action("Audit", "LabMapping")"
+         data-export-url="@Url.Action("ExportAudit", "LabMapping")"
+         data-preview-url="@Url.Action("Preview", "LabMapping")"
+         data-save-url="@Url.Action("Save", "LabMapping")"
+         data-needs-approval="@(Model.SavesNeedApproval ? "true" : "false")">
+        @Html.AntiForgeryToken()
+
+        @* Until the master file import reads these versions (Lab Mapping Manager phase 5), say so; then restore
+           "Changes apply from the next import run." *@
+        <div class="alert alert-warning py-2"><i class="bi bi-exclamation-triangle"></i> Saved changes are kept here as new versions, but the import does not use them yet. Until it does, the schema file must also be changed for the import to pick the change up.</div>
+        <div class="alert alert-danger d-none" id="lm-error" role="alert"></div>
+        <div class="alert alert-success alert-dismissible d-none" id="lm-saved" role="status"></div>
+
+        <div class="card shadow-sm mb-3">
+            <div class="card-body py-2 d-flex gap-3 flex-wrap align-items-end">
+                <div>
+                    <label class="form-label small fw-bold mb-1" for="lm-lab">Lab</label>
+                    <select class="form-select form-select-sm" id="lm-lab">
+                        @foreach (var lab in Model.Labs)
+                        {
+                            <option value="@lab.LabId">@lab.LabName@(lab.IsActive ? "" : " (inactive)")</option>
+                        }
+                    </select>
+                </div>
+                <div>
+                    <label class="form-label small fw-bold mb-1" for="lm-type">Schema type</label>
+                    <select class="form-select form-select-sm" id="lm-type">
+                        @foreach (var (value, label) in LabMappingSchemaTypes.All)
+                        {
+                            <option value="@value">@label</option>
+                        }
+                    </select>
+                </div>
+                <div class="text-muted small pb-1" id="lm-active"></div>
+            </div>
+        </div>
+
+        <ul class="nav nav-tabs" role="tablist">
+            <li class="nav-item"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#lm-tab-mapping" type="button" role="tab">Mapping</button></li>
+            <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#lm-tab-history" type="button" role="tab">Version history</button></li>
+            <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#lm-tab-audit" type="button" role="tab" id="lm-audit-tab">Audit log</button></li>
+        </ul>
+
+        <div class="tab-content card shadow-sm border-top-0 rounded-top-0">
+            <div class="tab-pane fade show active card-body" id="lm-tab-mapping" role="tabpanel">
+                <div class="d-flex gap-2 mb-2 align-items-center flex-wrap">
+                    <input type="search" class="form-control form-control-sm" id="lm-search" placeholder="Search columns" aria-label="Search columns" style="max-width:320px" />
+                    <small class="text-muted" id="lm-count"></small>
+                    <div class="ms-auto d-flex gap-2 align-items-center">
+                        <small class="text-muted" id="lm-edit-note"></small>
+                        <button class="btn btn-sm btn-primary d-none" type="button" id="lm-edit"><i class="bi bi-pencil-square"></i> Edit mapping</button>
+                        <button class="btn btn-sm btn-outline-secondary d-none" type="button" id="lm-cancel">Cancel</button>
+                        <button class="btn btn-sm btn-success d-none" type="button" id="lm-review" disabled><i class="bi bi-check2-square"></i> Review and save</button>
+                    </div>
+                </div>
+                <div class="alert alert-light border small py-2 d-none" id="lm-edit-help">
+                    Change the text in <b>Excel column</b> to the header the lab's file now uses. Separate other accepted headers with <b>|</b>.
+                    <span id="lm-alias-help">For Claim and Line Level files a renamed header is kept as an accepted header, and the column keeps its original name, so its data still lands in the same database column.</span>
+                </div>
+                <div class="table-responsive" style="max-height:62vh">
+                    <table class="table table-sm table-hover table-bordered align-middle mb-0">
+                        <thead class="table-light sticky-top">
+                            <tr><th>Database column</th><th>Excel column</th><th>Also accepted as</th><th>Data type</th><th>Required</th></tr>
+                        </thead>
+                        <tbody id="lm-fields"></tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="tab-pane fade card-body" id="lm-tab-history" role="tabpanel">
+                <div class="d-flex gap-2 mb-3 align-items-center flex-wrap" id="lm-compare">
+                    <span class="small fw-bold">Compare</span>
+                    <select class="form-select form-select-sm w-auto" id="lm-from" aria-label="Older version"></select>
+                    <span class="small">with</span>
+                    <select class="form-select form-select-sm w-auto" id="lm-to" aria-label="Newer version"></select>
+                    <button class="btn btn-sm btn-outline-primary" type="button" id="lm-diff">Show differences</button>
+                </div>
+                <div class="table-responsive">
+                    <table class="table table-sm table-hover table-bordered align-middle mb-0">
+                        <thead class="table-light">
+                            <tr><th>Version</th><th>Status</th><th>Saved by</th><th>Saved on</th><th>Reason</th><th>Reviewed by</th><th></th></tr>
+                        </thead>
+                        <tbody id="lm-versions"></tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="tab-pane fade card-body" id="lm-tab-audit" role="tabpanel">
+                <form class="d-flex gap-2 mb-3 align-items-end flex-wrap" id="lm-audit-form">
+                    <div>
+                        <label class="form-label small mb-1" for="lm-a-lab">Lab</label>
+                        <select class="form-select form-select-sm" id="lm-a-lab" name="labId">
+                            <option value="">All labs</option>
+                            @foreach (var lab in Model.Labs)
+                            {
+                                <option value="@lab.LabId">@lab.LabName</option>
+                            }
+                        </select>
+                    </div>
+                    <div>
+                        <label class="form-label small mb-1" for="lm-a-type">Schema type</label>
+                        <select class="form-select form-select-sm" id="lm-a-type" name="schemaType">
+                            <option value="">All types</option>
+                            @foreach (var (value, label) in LabMappingSchemaTypes.All)
+                            {
+                                <option value="@value">@label</option>
+                            }
+                        </select>
+                    </div>
+                    <div>
+                        <label class="form-label small mb-1" for="lm-a-user">User</label>
+                        <input class="form-control form-control-sm" id="lm-a-user" name="changedBy" />
+                    </div>
+                    <div>
+                        <label class="form-label small mb-1" for="lm-a-from">From</label>
+                        <input type="date" class="form-control form-control-sm" id="lm-a-from" />
+                    </div>
+                    <div>
+                        <label class="form-label small mb-1" for="lm-a-to">To</label>
+                        <input type="date" class="form-control form-control-sm" id="lm-a-to" />
+                    </div>
+                    <button class="btn btn-sm btn-primary" type="submit"><i class="bi bi-search"></i> Search</button>
+                    <button class="btn btn-sm btn-outline-success" type="button" id="lm-export"><i class="bi bi-download"></i> Export to Excel</button>
+                </form>
+                <div class="table-responsive" style="max-height:56vh">
+                    <table class="table table-sm table-hover table-bordered align-middle mb-0">
+                        <thead class="table-light sticky-top">
+                            <tr><th>When</th><th>Lab</th><th>Schema type</th><th>Version</th><th>Action</th><th>Column</th><th>Property</th><th>Old value</th><th>New value</th><th>User</th></tr>
+                        </thead>
+                        <tbody id="lm-audit"></tbody>
+                    </table>
+                </div>
+                <div class="d-flex justify-content-between align-items-center mt-2">
+                    <small class="text-muted" id="lm-audit-info"></small>
+                    <div class="btn-group">
+                        <button class="btn btn-outline-secondary btn-sm" type="button" id="lm-prev">Previous</button>
+                        <button class="btn btn-outline-secondary btn-sm" type="button" id="lm-next">Next</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal fade" id="lm-modal" tabindex="-1" aria-labelledby="lm-modal-title" aria-hidden="true">
+        <div class="modal-dialog modal-xl modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="lm-modal-title"></h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body" id="lm-modal-body"></div>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal fade" id="lm-save-modal" tabindex="-1" aria-labelledby="lm-save-title" aria-hidden="true">
+        <div class="modal-dialog modal-xl modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="lm-save-title">Review your changes</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <div id="lm-save-problems"></div>
+                    <div class="table-responsive mb-3" style="max-height:45vh">
+                        <table class="table table-sm table-bordered align-middle mb-0">
+                            <thead class="table-light sticky-top"><tr><th>Column</th><th>Change</th><th>Property</th><th>Before</th><th>After</th></tr></thead>
+                            <tbody id="lm-save-changes"></tbody>
+                        </table>
+                    </div>
+                    <label class="form-label fw-bold" for="lm-reason">Reason for the change <span class="text-danger">*</span></label>
+                    <textarea class="form-control" id="lm-reason" rows="2" maxlength="1000" placeholder="For example: the lab renamed 'Visit No' to 'Visit Number' in their file"></textarea>
+                    <div class="small text-muted mt-1" id="lm-save-note"></div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Back to editing</button>
+                    <button type="button" class="btn btn-success" id="lm-save"><i class="bi bi-save"></i> Save</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    @section Scripts {
+        <script nonce='@Context.Items["CspNonce"]' src="~/js/lab-mapping.js" asp-append-version="true"></script>
+    }
+}

@@ -354,7 +354,7 @@ public sealed class MasterFileProcessorWorker : BackgroundService
 			var fromUpload = uploadId is not null;
 
 			// An upload-only lab has no SharePoint master folder, so the schedule has nothing to look
-			// for. It is skipped without a run log: a SKIPPED row and a Teams "no file found" every
+			// for. It is skipped without a run log: a SKIPPED row every
 			// poll would be noise about a lab that is working as intended.
 			if (lab.UsesUploadOnlySource && !fromUpload)
 			{
@@ -574,20 +574,7 @@ public sealed class MasterFileProcessorWorker : BackgroundService
 						logMessage: lookup.Message ?? "no eligible SharePoint file found",
 						ct: ct);
 
-					if (lookup.Status == SharePointDownloader.LatestFileLookupStatus.NoFileInCurrentWeekFolder
-						|| lookup.Status == SharePointDownloader.LatestFileLookupStatus.NoCurrentWeekFolder)
-					{
-						await NotifyNoRecentFileFoundInLatestWeekFolderAsync(
-							lab,
-							lookup.MonthFolderName,
-							lookup.WeekFolderName,
-							ct);
-					}
-					else
-					{
-						await NotifyNoLatestFileFoundAsync(lab, ct);
-					}
-
+					// No Teams message: it is sent for successful and failed runs only.
 					continue;
 				}
 
@@ -1358,6 +1345,58 @@ public sealed class MasterFileProcessorWorker : BackgroundService
 
 				await TryMarkSourceRunIngestedAsync(lab, sourceRunId, runCtx.RunId, ingested, ct);
 
+				// STEP 86: Lab-only extra sheet of the master workbook -> its own table. Analyze Pathology's
+				// Production Report carries a "No Response Claim- Date (NNNNN)" sheet beside the claim and
+				// line sheets; it is loaded into dbo.NoResponseClaim in the lab's database. Per lab: only
+				// labs with "NoResponseClaimSheetPrefix" under MasterFileProcessor:Labs run it. Contained
+				// like step 87: the claim and line levels are already committed, so a failure here is a
+				// warning, and a workbook without the sheet is skipped with the table left as it was.
+				var noResponseClaimSheetPrefix = GetLabConfigValue(lab, "NoResponseClaimSheetPrefix");
+				if (!string.IsNullOrWhiteSpace(noResponseClaimSheetPrefix))
+				{
+					stepSeq = 86;
+					var step86 = new StepLogRow
+					{
+						StepSeq = stepSeq,
+						StepName = "Bulk Copy No Response Claim to SQL",
+						StepCategory = "Load",
+						SourceSystem = "Local",
+						StartTimeIST = _processLog.NowIST(),
+						Status = "IN_PROGRESS",
+						PathIn = stagingPath
+					};
+					activeStep = step86;
+					await _processLog.StepStartAsync(runCtx, step86, ct);
+
+					var nrc = await TryImportNoResponseClaimAsync(lab, stagingPath, noResponseClaimSheetPrefix!, runCtx.RunId, ct);
+
+					step86.EndTimeIST = _processLog.NowIST();
+					step86.Status = nrc.Status;
+					step86.RecordsOut = nrc.Rows;
+					step86.ErrorMessage = Truncate(nrc.Message, 780);
+					await _processLog.StepEndAsync(runCtx, step86, ct);
+					activeStep = null;
+
+					_fileLog.Info($"Lab {lab.LabId}: No Response Claim import {nrc.Status}: {nrc.Message}");
+
+					if (nrc.Status == "WARNING")
+					{
+						await _processLog.LogErrorAsync(runCtx, new ErrorLogRow
+						{
+							Severity = "WARNING",
+							StepName = step86.StepName,
+							ErrorCode = "NO_RESPONSE_CLAIM_LOAD_FAILED",
+							ErrorSummary = Truncate(nrc.Message, 780),
+							FileName = selected.Name,
+							FilePath = selected.SharePointPath,
+							RecommendedAction = "Run Database/LRN.MasterFileProcessorWorker/AnalyzePathology/05_AnalyzePathology_Create_NoResponseClaim.sql on the lab database, check the sheet's headers against the lab's NoResponseClaimSchemaJsonPath, then re-run the lab.",
+							OwnerTeam = "LRN",
+							Status = "OPEN"
+						}, ct);
+						runRow.TotalWarnings += 1;
+					}
+				}
+
 				// STEP 87: AR Workbench (Denial Workbench) sync. With this week's line and claim level
 				// rows committed, the workbench copies the latest of both, and every assigned claim
 				// that is not completed or closed whose claim status changed (No Response -> Paid,
@@ -1806,6 +1845,9 @@ message: $"imported; ModeMedian='{modeMedianOutPath}'; {outputUploadResult.Summa
 				_logger.LogError(ex, "Lab {LabId}: error processing SharePoint file.", lab.LabId);
 				_fileLog.Error($"Lab {lab.LabId}: error processing SharePoint file.", ex);
 
+				// Before the status and log writes below: one of them failing must not lose the alert.
+				await NotifyProcessingErrorAsync(lab, ex.Message, selected?.Name, selected?.SharePointPath, ct);
+
 				if (selected != null)
 				{
 					await _status.UpsertStatusAsync(
@@ -1862,8 +1904,6 @@ message: $"imported; ModeMedian='{modeMedianOutPath}'; {outputUploadResult.Summa
 					message: ex.Message,
 					claimOutput: "",
 					lineOutput: "");
-
-				await NotifyProcessingErrorAsync(lab, ex.Message, selected?.Name, selected?.SharePointPath, ct);
 			}
 			finally
 			{
@@ -1917,16 +1957,6 @@ message: $"imported; ModeMedian='{modeMedianOutPath}'; {outputUploadResult.Summa
 
 		// Upload the daily master processor log once per run (client requirement)
 		await TryUploadMasterProcessorLogAsync(runLocalNow, masterLogFolder, ct);
-	}
-
-	private async Task NotifyNoLatestFileFoundAsync(LabFileMap lab, CancellationToken ct)
-	{
-		var title = $"Master File Processor - No Latest File Found For Lab {lab.LabName}";
-		var message = string.IsNullOrWhiteSpace(lab.SharePointRootPath)
-			? "No latest eligible master file was found for processing."
-			: $"No latest eligible master file was found under {lab.SharePointRootPath}.";
-
-		await TrySendTeamNotificationAsync(title, message, ct);
 	}
 
 	private async Task NotifyProcessingErrorAsync(LabFileMap lab, string errorMessage, string? fileName, string? filePath, CancellationToken ct)
@@ -2369,24 +2399,6 @@ message: $"imported; ModeMedian='{modeMedianOutPath}'; {outputUploadResult.Summa
 		{
 			_fileLog.Error("Failed to upload master processor log to SharePoint.", ex);
 		}
-	}
-	private async Task NotifyNoRecentFileFoundInLatestWeekFolderAsync(
-	LabFileMap lab,
-	string? monthFolder,
-	string? weekFolder,
-	CancellationToken ct)
-	{
-		var title = "LRN : Master File Processor";
-
-		var lines = new List<string>
-	{
-		$"⚠️ No recent file found for the {lab.LabName} lab.",
-		$"📁 Latest month folder: {monthFolder ?? "Unknown"}",
-		$"📂 Latest week folder: {weekFolder ?? "Unknown"}",
-		"No earlier week folders were checked."
-	};
-
-		await TrySendTeamNotificationAsync(title, string.Join(Environment.NewLine + Environment.NewLine, lines), ct);
 	}
 	private static string CombineSpPath(params string[] parts)
 	{
@@ -3617,6 +3629,74 @@ message: $"imported; ModeMedian='{modeMedianOutPath}'; {outputUploadResult.Summa
 				$"LIS Summary processing ended with failure for lab {lab.LabName} ({lab.LabId}).", ct, sourceFileName);
 
 			return null;
+		}
+	}
+
+	/// <summary>
+	/// Step 86: loads the lab's "No Response Claim" sheet of the master workbook into its own table
+	/// (default dbo.NoResponseClaim; per lab "NoResponseClaimDestinationTable"), TRUNCATE + bulk copy,
+	/// through the LIMS importer in sheet-prefix mode with the lab's "NoResponseClaimSchemaJsonPath".
+	/// <para>
+	/// The sheet name carries the row count ("No Response Claim- Date (10206)"), so it is found by
+	/// prefix. A workbook without the sheet - an upload, or a week the lab left it out - is SKIPPED
+	/// before anything is truncated, so the table keeps the last week's rows rather than emptying.
+	/// </para>
+	/// </summary>
+	/// <returns>Step status (SUCCESS / SKIPPED / WARNING), rows copied and a one-line message.</returns>
+	private async Task<(string Status, int Rows, string Message)> TryImportNoResponseClaimAsync(
+		LabFileMap lab,
+		string workbookPath,
+		string sheetPrefix,
+		string? runId,
+		CancellationToken ct)
+	{
+		try
+		{
+			var sheetName = LimsMasterBulkImporter.FindSheetNameByPrefix(workbookPath, sheetPrefix);
+			if (sheetName is null)
+				return ("SKIPPED", 0, $"No sheet starting with '{sheetPrefix}' in {Path.GetFileName(workbookPath)}; table left unchanged.");
+
+			var connectionString = ResolveLabConnectionStringOrThrow(lab);
+
+			var schemaPath = GetLabConfigValue(lab, "NoResponseClaimSchemaJsonPath");
+			if (!string.IsNullOrWhiteSpace(schemaPath))
+				schemaPath = ResolvePath(schemaPath);
+
+			var destinationTable = GetLabConfigValue(lab, "NoResponseClaimDestinationTable");
+			if (string.IsNullOrWhiteSpace(destinationTable))
+				destinationTable = "dbo.NoResponseClaim";
+
+			var result = await new LimsMasterBulkImporter(_logger).ImportAsync(new LimsImportRequest
+			{
+				ExcelPath = workbookPath,
+				ConnectionString = connectionString,
+				DestinationTable = destinationTable,
+				SchemaJsonPath = schemaPath,
+				SheetNamePrefix = sheetPrefix,
+				BatchSize = _configuration.GetValue<int?>("MasterFileProcessor:LimsBulkCopyBatchSize") ?? 50000,
+				TruncateBeforeLoad = true,
+				DisableNonClusteredIndexesDuringLoad = true,
+				DisableTriggersDuringLoad = true,
+				CreatedOn = DateTime.Now,
+				LabId = lab.LabId,
+				LabName = lab.LabName,
+				RunId = runId,
+				CaptureAdditionalFields = true
+			}, ct);
+
+			var message = $"Sheet='{result.SheetName}', RowsRead={result.TotalRowsRead}, RowsCopied={result.TotalRowsCopied}, Table={result.DestinationTable}.";
+			if (result.AdditionalFieldNames.Count > 0)
+				message += $" Not in schema, stored in AdditionalFields: [{string.Join("; ", result.AdditionalFieldNames)}].";
+
+			_logger.LogInformation("Lab {LabId}: No Response Claim import completed. {Message}", lab.LabId, message);
+			return ("SUCCESS", result.TotalRowsCopied, message);
+		}
+		// Contained, except a load aimed at another lab's database: that fails the run (MF-05).
+		catch (Exception ex) when (ex is not LabRoutingException and not OperationCanceledException)
+		{
+			_logger.LogError(ex, "Lab {LabId}: No Response Claim import failed for {Path}", lab.LabId, workbookPath);
+			_fileLog.Error($"Lab {lab.LabId}: No Response Claim import failed for {workbookPath}", ex);
+			return ("WARNING", 0, $"No Response Claim import failed: {ex.Message}");
 		}
 	}
 

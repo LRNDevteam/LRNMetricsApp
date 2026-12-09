@@ -28,6 +28,16 @@
     string LinkFor(MenuItemVm item) => IsDenialWorkflow(item)
         ? denialReactUrl
         : Url.Action(item.ActionName, item.ControllerName, new { area = item.AreaName ?? string.Empty })!;
+
+    // A user whose roles give AR Workbench access (Account Manager, AR Manager, ...) but whose
+    // mapped menus have no Denial Workflow row still gets a link to it, since sign-in now lands
+    // them here when they also have dashboard menus.
+    var roleNames = User.Claims
+        .Where(c => c.Type == System.Security.Claims.ClaimTypes.Role)
+        .Select(c => (string?)c.Value);
+    var showArWorkbenchLink = Model != null && Model.Count > 0
+        && LabMetricsDashboard.Services.Security.LrnSignInService.IsDenialWorkflowUser(roleNames)
+        && !Model.Any(m => IsDenialWorkflow(m) || m.Children.Any(IsDenialWorkflow));
 }
 @if (Model == null || Model.Count == 0)
 {
@@ -96,5 +106,14 @@ else
                 }
             </li>
         }
+    }
+
+    if (showArWorkbenchLink)
+    {
+        <li class="nav-item">
+            <a class="nav-link" href="@denialReactUrl" target="_blank" rel="noopener">
+                <i class="bi bi-clipboard2-pulse"></i> AR Workbench
+            </a>
+        </li>
     }
 }

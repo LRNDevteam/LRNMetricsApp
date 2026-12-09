@@ -1,4 +1,5 @@
 using LabMetricsDashboard.Models;
+using LabMetricsDashboard.Models.Menu;
 using LabMetricsDashboard.Services;
 using LabMetricsDashboard.Services.Security;
 using Microsoft.AspNetCore.Authentication;
@@ -16,7 +17,7 @@ using System.Security.Claims;
 namespace LabMetricsDashboard.Controllers;
 
 /// <summary>
-/// Two ways in, one way out: the username/password form and "Sign in with Microsoft" (Entra ID,
+/// Two ways in, one way out: the email/password form (plus a code emailed at each sign-in) and "Sign in with Microsoft" (Entra ID,
 /// MFA enforced by Entra) both end in <see cref="CompleteSignInAsync"/>, which issues the same auth
 /// cookie with the same claims - so the AR Workbench, AuthToken and LRN.ReportsApi see no difference.
 /// </summary>
@@ -35,6 +36,7 @@ public class AccountController : Controller
     private readonly IUserMailApiClient _userMail;
     private readonly LoginCodeOptions _codeOptions;
     private readonly IDataProtector _codeProtector;
+    private readonly IMenuService _menuService;
 
     public AccountController(
         IUserManagementRepository repo,
@@ -48,8 +50,10 @@ public class AccountController : Controller
         ILoginCodeRepository loginCodes,
         IUserMailApiClient userMail,
         IOptions<LoginCodeOptions> codeOptions,
-        IDataProtectionProvider dataProtection)
+        IDataProtectionProvider dataProtection,
+        IMenuService menuService)
     {
+        _menuService = menuService;
         _repo = repo;
         _hasher = hasher;
         _signIn = signIn;
@@ -158,15 +162,15 @@ public class AccountController : Controller
         {
             _logger.LogWarning(
                 "Access denied for {UserName} with roles [{Roles}] - the page is not mapped to any "
-                + "of their roles in Admin > Role Menu Mapping.",
+                + "of their roles in Admin > Access Control.",
                 User.Identity?.Name ?? "(anonymous)",
                 string.Join(", ", User.Claims
                     .Where(c => c.Type == ClaimTypes.Role)
                     .Select(c => c.Value)));
 
             TempData["LoginError"] =
-                "Your account does not have access to that page. Its role has no menus assigned - "
-                + "ask an administrator to map menus to it under Admin > Role Menu Mapping.";
+                "Your account does not have access to that page. Ask an administrator to map it to "
+                + "your role under Admin > Access Control.";
         }
 
         // Set by the OpenID Connect handler's OnRemoteFailure (cancelled, MFA not completed ...).
@@ -176,7 +180,7 @@ public class AccountController : Controller
         return View(new LoginViewModel());
     }
 
-    // ── Local: username + password ──────────────────────────────────────────────────────
+    // ── Local: email address (or an older username) + password ──────────────────────────────────────────────────────
     [HttpPost]
     [ValidateAntiForgeryToken]
     [EnableRateLimiting("login")]
@@ -187,7 +191,7 @@ public class AccountController : Controller
         if (!ModelState.IsValid) return View(model);
 
         var login = model.UserName.Trim();
-        const string invalid = "Invalid username or password.";
+        const string invalid = "Invalid email address or password.";
 
         var lockoutKey = LoginLockoutKey(login);
         if (_cache.TryGetValue<DateTimeOffset>(lockoutKey, out var lockedUntil) && lockedUntil > DateTimeOffset.UtcNow)
@@ -196,7 +200,7 @@ public class AccountController : Controller
             return View(model);
         }
 
-        var user = await _repo.GetUserByUserNameAsync(login);
+        var user = await _repo.GetUserByLoginAsync(login);
 
         // Organization accounts (switch on once every staff member is linked to Microsoft).
         if (_hybrid.EnableMicrosoftLogin && _hybrid.BlockOrganizationLocalLogin
@@ -246,7 +250,7 @@ public class AccountController : Controller
 
         ClearFailedLogin(login);
 
-        // External users: the password alone is not enough - a new code is emailed on every sign-in.
+        // The password alone is not enough - a new code is emailed on every sign-in.
         if (await RequiresLoginCodeAsync(user))
         {
             var sent = await _userMail.SendLoginCodeAsync(user.LabUserID, RemoteIp, HttpContext.RequestAborted);
@@ -269,14 +273,14 @@ public class AccountController : Controller
         return await CompleteSignInAsync(user, LrnAuth.LocalProvider, login, returnUrl);
     }
 
-    // ── Step 2 for external users: the one-time code emailed at each sign-in ─────────────
+    // ── Step 2: the one-time code emailed at each sign-in ─────────────
     // Between the two steps nothing is signed in: a data-protected cookie remembers who passed the
     // password and which code was sent. The code is checked against dbo.UserLoginOtp (5 tries).
 
     private sealed record PendingLoginCode(int LabUserId, long ChallengeId, Guid Stamp, string? MaskedEmail, string? ReturnUrl,
         long IssuedUnix, long StartedUnixOrZero);
 
-    /// <summary>Password users who hold an AR Workbench role (or every password user, per LoginCode:AppliesTo).</summary>
+    /// <summary>Every password user, or only those who hold an AR Workbench role (LoginCode:AppliesTo).</summary>
     private async Task<bool> RequiresLoginCodeAsync(LabUser user)
     {
         if (!_codeOptions.Enabled || user.IsEntra) return false;
@@ -328,7 +332,7 @@ public class AccountController : Controller
     private IActionResult PendingExpired()
     {
         ClearPendingCode();
-        TempData["LoginError"] = "Your sign-in timed out. Enter your username and password again to get a new code.";
+        TempData["LoginError"] = "Your sign-in timed out. Enter your email address and password again to get a new code.";
         return RedirectToAction(nameof(Login));
     }
 
@@ -546,9 +550,15 @@ public class AccountController : Controller
             IsEssential = true
         });
 
-        // AR and AR Workbench users go directly to the AR Workbench.
+        // AR and AR Workbench users go directly to the AR Workbench - unless their roles also have
+        // dashboard menus mapped (e.g. an Account Manager given some standard reports). Those land
+        // here on the Report Control Board, and the navbar carries an AR Workbench link instead.
         if (result.IsDenialWorkflowUser)
         {
+            var dashboardLanding = await GetDashboardLandingAsync(result.Principal!);
+            if (dashboardLanding is not null)
+                return Redirect(dashboardLanding);
+
             var workflowUrl = _configuration["DenialWorkflowReactUrl"];
             if (!string.IsNullOrWhiteSpace(workflowUrl))
             {
@@ -564,6 +574,44 @@ public class AccountController : Controller
         // via the lmd_selected_lab cookie above, so the Revenue dashboard opens on the right lab.
         return RedirectToAction("Index", "ReportBoard");
     }
+
+    /// <summary>
+    /// Where a Denial Workflow user with dashboard menus should land, or null when every menu they
+    /// have is the AR Workbench one (or the menu could not be loaded) - they then go to ARWB as before.
+    /// The Report Control Board when their menus allow it, else their first dashboard menu link.
+    /// </summary>
+    private async Task<string?> GetDashboardLandingAsync(ClaimsPrincipal principal)
+    {
+        // The cookie only reaches HttpContext.User on the next request, but the menu API token is
+        // built from HttpContext.User - so act as the new principal for the rest of this request.
+        HttpContext.User = principal;
+        var ct = HttpContext.RequestAborted;
+        try
+        {
+            var menu = await _menuService.GetMenuForUserAsync(principal, ct);
+            var dashboardLinks = menu
+                .Where(m => !m.IsDisabled)
+                .SelectMany(m => m.HasLink ? new[] { m }.Concat(m.Children) : m.Children)
+                .Where(m => !m.IsDisabled && m.HasLink && !IsDenialWorkflowMenu(m))
+                .ToList();
+            if (dashboardLinks.Count == 0) return null;
+
+            if (await _menuService.CanAccessAsync(principal, null, "ReportBoard", "Index", ct))
+                return Url.Action("Index", "ReportBoard");
+
+            var first = dashboardLinks[0];
+            return Url.Action(first.ActionName, first.ControllerName, new { area = first.AreaName ?? string.Empty });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not read the menu for {User} at sign-in; sending them to the AR Workbench.", principal.Identity?.Name);
+            return null;
+        }
+    }
+
+    private static bool IsDenialWorkflowMenu(MenuItemVm item)
+        => string.Equals(item.ControllerName, "DenialWorkflow", StringComparison.OrdinalIgnoreCase)
+           && string.Equals(item.ActionName, "Index", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The audit trail must never be the reason a sign-in fails.</summary>
     private async Task AuditAsync(int? labUserId, string? loginValue, string provider, bool succeeded, string? reason)

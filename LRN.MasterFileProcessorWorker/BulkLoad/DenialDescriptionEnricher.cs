@@ -25,9 +25,11 @@ public sealed record DenialEnrichmentResult(
 /// <list type="bullet">
 ///   <item><c>DenialCodeNormalized</c> - the group-prefix-stripped code(s).</item>
 ///   <item><c>DenialDescription</c> and <c>DenialActionCategory</c> - from LRNMaster.dbo.DenialCategoryMaster,
-///         matched on the normalized code; codes it lacks fall back to the Denial-Action masters.</item>
+///         matched on the normalized code; a missing description falls back to the Denial-Action masters.</item>
 ///   <item><c>DenialActionCode</c>, <c>DenialSLA</c>, <c>DenialPriority</c> - from the lab's
-///         DenialCodeMaster, then LRNMaster.dbo.DenialMapperSuperMaster, as before.</item>
+///         DenialCodeMaster, then LRNMaster.dbo.DenialMapperSuperMaster, matched on the raw code first.</item>
+///   <item>Line level only: <c>DenialClassification</c>, <c>CoverageStatus</c>, <c>ICDComplianceStatus</c>,
+///         <c>DenialValidity</c>, <c>ActionCode</c>, <c>ActionCategory</c>, <c>Task</c> - same two masters.</item>
 /// </list>
 /// Every value is the text alone (never "code - text"); a multi-code cell joins its values with "; ".
 ///
@@ -61,7 +63,7 @@ public sealed class DenialDescriptionEnricher
     /// <summary>The description of each code, text only, e.g. "Description of 10; Description of 189".</summary>
     public const string DescriptionColumn = "DenialDescription";
 
-    /// <summary>Action category of each code (Denial Category Master, else the Denial-Action masters).</summary>
+    /// <summary>Denial category of each code (Denial Category Master).</summary>
     public const string ActionCategoryColumn = "DenialActionCategory";
 
     /// <summary>Action code of each code (Denial-Action masters).</summary>
@@ -86,10 +88,23 @@ public sealed class DenialDescriptionEnricher
     private static readonly (string Column, int Width, Func<DenialDerivedValues, string?> Value)[] DerivedColumns =
     [
         (DescriptionColumn, -1, v => v.Description),
-        (ActionCategoryColumn, 2000, v => v.ActionCategory),
+        (ActionCategoryColumn, 2000, v => v.Category),
         (ActionCodeColumn, 400, v => v.ActionCode),
         (SlaColumn, 200, v => v.Sla),
         (PriorityColumn, 200, v => v.Priority)
+    ];
+
+    /// <summary>The line-level table's columns: the shared ones plus the Denial-Action master's fields.</summary>
+    private static readonly (string Column, int Width, Func<DenialDerivedValues, string?> Value)[] LineLevelColumns =
+    [
+        .. DerivedColumns,
+        ("DenialClassification", 1000, v => v.Classification),
+        ("CoverageStatus", 1000, v => v.CoverageStatus),
+        ("ICDComplianceStatus", 1000, v => v.IcdComplianceStatus),
+        ("DenialValidity", 1000, v => v.Validity),
+        ("ActionCode", 400, v => v.ActionCode),
+        ("ActionCategory", 1000, v => v.ActionCategory),
+        ("Task", 2000, v => v.Task)
     ];
 
     /// <summary>
@@ -124,9 +139,11 @@ public sealed class DenialDescriptionEnricher
     public async Task<DenialEnrichmentResult> EnrichAsync(
         ResolvedLab lab,
         string sqlTableName,
+        bool lineLevel,
         CancellationToken ct)
     {
         var target = QuoteTableName(sqlTableName);
+        var derived = lineLevel ? LineLevelColumns : DerivedColumns;
 
         await using var conn = new SqlConnection(lab.ConnectionString);
         await conn.OpenAsync(ct).ConfigureAwait(false);
@@ -139,7 +156,7 @@ public sealed class DenialDescriptionEnricher
         }
 
         await EnsureColumnAsync(conn, sqlTableName, target, NormalizedColumn, $"nvarchar({MaxNormalizedLength}) NULL", ct).ConfigureAwait(false);
-        foreach (var (column, width, _) in DerivedColumns)
+        foreach (var (column, width, _) in derived)
             await EnsureColumnAsync(conn, sqlTableName, target, column, $"{SqlType(width)} NULL", ct).ConfigureAwait(false);
 
         var rawCodes = await ReadDistinctDenialCodesAsync(conn, target, ct).ConfigureAwait(false);
@@ -148,7 +165,7 @@ public sealed class DenialDescriptionEnricher
         {
             // Still clear the derived columns: a lab whose load does not truncate could be carrying
             // values from a previous run whose denial codes have since gone.
-            await ClearDerivedAsync(conn, target, ct).ConfigureAwait(false);
+            await ClearDerivedAsync(conn, target, derived, ct).ConfigureAwait(false);
 
             return new DenialEnrichmentResult(true,
                 $"No denial codes present in {sqlTableName}.", 0, 0, 0, Array.Empty<string>());
@@ -188,9 +205,9 @@ public sealed class DenialDescriptionEnricher
 
         // Every derived value is rewritten from the raw column each run, so the pass is idempotent
         // and a re-run after a master-table correction fixes the descriptions in place.
-        await ClearDerivedAsync(conn, target, ct).ConfigureAwait(false);
+        await ClearDerivedAsync(conn, target, derived, ct).ConfigureAwait(false);
 
-        var (rowsUpdated, rowsDescribed, rowsCategorized) = await ApplyMapAsync(conn, target, map, ct).ConfigureAwait(false);
+        var (rowsUpdated, rowsDescribed, rowsCategorized) = await ApplyMapAsync(conn, target, derived, map, ct).ConfigureAwait(false);
 
         if (unresolved.Count > 0)
         {
@@ -213,10 +230,10 @@ public sealed class DenialDescriptionEnricher
     private static string SqlType(int width) => width < 0 ? "nvarchar(max)" : $"nvarchar({width})";
 
     /// <summary>
-    /// Loads the masters into the lookup: the Denial Category Master (description + action
+    /// Loads the masters into the lookup: the Denial Category Master (description + denial
     /// category, by normalized code), then the Denial-Action cascade - the lab's own Denial-Action
-    /// master and the Denial-Action Super Master - for action code, SLA, priority and the fallback
-    /// description / category.
+    /// master and the Denial-Action Super Master - for the action fields and the fallback
+    /// description.
     /// </summary>
     /// <param name="labConn">
     /// The already-open lab connection. The lab's master lives in the same database as the
@@ -228,10 +245,11 @@ public sealed class DenialDescriptionEnricher
         var lookup = new DenialDescriptionLookup();
 
         // The lab's own Denial-Action master. Absent on a lab that has never imported a classifier,
-        // which is normal - the Super Master covers it. Its columns: ActionCode, ActionCategory,
+        // which is normal - the Super Master covers it. A Super Master push lands here once the AR
+        // Manager confirms it, so this is the lab's copy of the Super Master. Its columns: ActionCode, ActionCategory,
         // Priority, SLADays (each read only when the lab's table has it).
         await ReadMasterAsync(labConn, LabMasterTable, isActiveFiltered: false,
-            new MasterColumns("DenialDescription", "ActionCategory", "ActionCode", "SLADays", "Priority", OrderBy: null),
+            new MasterColumns("DenialDescription", "ActionCategory", "ActionCode", "SLADays", "Priority", OrderBy: "CoverageStatus"),
             (code, info) => lookup.AddLab(code, info), ct).ConfigureAwait(false);
 
         if (string.IsNullOrWhiteSpace(_masterConnectionString))
@@ -271,7 +289,7 @@ public sealed class DenialDescriptionEnricher
             {
                 _logger.LogWarning(
                     "Lab {LabId} '{LabName}': LRNMaster.dbo.{CategoryMaster} is missing or empty; denial " +
-                    "descriptions and action categories fall back to the Denial-Action masters. Import the " +
+                    "descriptions fall back to the Denial-Action masters and denial categories stay blank. Import the " +
                     "denial codes workbook on the Denial Category Master screen.",
                     lab.LabId, lab.LabName, CategoryMasterTable);
             }
@@ -324,7 +342,8 @@ public sealed class DenialDescriptionEnricher
 
         var sql = $@"
 SELECT DenialCode, {Col(columns.Description)}, {Col(columns.ActionCategory)}, {Col(columns.ActionCode)},
-       {Col(columns.Sla)}, {Col(columns.Priority)}
+       {Col(columns.Sla)}, {Col(columns.Priority)}, {Col("DenialClassification")}, {Col("CoverageStatus")},
+       {Col("ICDComplianceStatus")}, {Col("DenialValidity")}, {Col("Task")}
 FROM   dbo.[{tableName}]
 WHERE  DenialCode IS NOT NULL AND LTRIM(RTRIM(DenialCode)) <> ''
        {activeFilter}
@@ -339,7 +358,8 @@ WHERE  DenialCode IS NOT NULL AND LTRIM(RTRIM(DenialCode)) <> ''
         {
             if (reader.IsDBNull(0)) continue;
             add(Convert.ToString(reader.GetValue(0), System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty,
-                new DenialCodeInfo(Text(1), Text(2), Text(3), Text(4), Text(5)));
+                new DenialCodeInfo(Text(1), Text(2), Text(3), Text(4), Text(5), Classification: Text(6),
+                    CoverageStatus: Text(7), IcdComplianceStatus: Text(8), Validity: Text(9), Task: Text(10)));
         }
     }
 
@@ -377,9 +397,10 @@ WHERE  [{SourceColumn}] IS NOT NULL
         return codes;
     }
 
-    private static async Task ClearDerivedAsync(SqlConnection conn, string target, CancellationToken ct)
+    private static async Task ClearDerivedAsync(SqlConnection conn, string target,
+        (string Column, int Width, Func<DenialDerivedValues, string?> Value)[] derived, CancellationToken ct)
     {
-        var columns = new[] { NormalizedColumn }.Concat(DerivedColumns.Select(c => c.Column)).ToList();
+        var columns = new[] { NormalizedColumn }.Concat(derived.Select(c => c.Column)).ToList();
         var sql = $@"
 UPDATE {target}
 SET    {string.Join(",\n       ", columns.Select(c => $"[{c}] = NULL"))}
@@ -397,10 +418,11 @@ WHERE  {string.Join("\n   OR  ", columns.Select(c => $"[{c}] IS NOT NULL"))};";
     private static async Task<(long RowsUpdated, long RowsDescribed, long RowsCategorized)> ApplyMapAsync(
         SqlConnection conn,
         string target,
+        (string Column, int Width, Func<DenialDerivedValues, string?> Value)[] derived,
         IReadOnlyList<(string Raw, string? Normalized, DenialDerivedValues Values)> map,
         CancellationToken ct)
     {
-        var derivedDefs = string.Concat(DerivedColumns.Select(c =>
+        var derivedDefs = string.Concat(derived.Select(c =>
             $",\n    [{c.Column}] {SqlType(c.Width)} COLLATE DATABASE_DEFAULT NULL"));
 
         var createTemp = $@"
@@ -417,14 +439,14 @@ CREATE TABLE #DenialCodeMap
         {
             table.Columns.Add("RawCode", typeof(string));
             table.Columns.Add("NormalizedCode", typeof(string));
-            foreach (var (column, _, _) in DerivedColumns) table.Columns.Add(column, typeof(string));
+            foreach (var (column, _, _) in derived) table.Columns.Add(column, typeof(string));
 
             foreach (var (raw, normalized, values) in map)
             {
                 var row = table.NewRow();
                 row["RawCode"] = raw;
                 row["NormalizedCode"] = (object?)normalized ?? DBNull.Value;
-                foreach (var (column, width, pick) in DerivedColumns)
+                foreach (var (column, width, pick) in derived)
                 {
                     // Capped to the column width, so one long multi-code cell cannot fail the UPDATE.
                     var value = pick(values);
@@ -448,7 +470,7 @@ CREATE TABLE #DenialCodeMap
 
         // The join matches the cell the same way it was read - truncated to MaxCodeLength - so a
         // cell longer than that still finds its row instead of silently missing the map.
-        var sets = string.Concat(DerivedColumns.Select(c => $",\n       t.[{c.Column}] = m.[{c.Column}]"));
+        var sets = string.Concat(derived.Select(c => $",\n       t.[{c.Column}] = m.[{c.Column}]"));
         var update = $@"
 UPDATE t
 SET    t.[{NormalizedColumn}] = m.NormalizedCode{sets}

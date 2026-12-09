@@ -91,14 +91,7 @@ public sealed class LrnSignInService
         // The same admin set as MenuAccessFilter and WorkflowJwtIssuer. "Lab Admin" is deliberately NOT
         // here: a lab admin is scoped to a lab by definition, so it keeps going through the lab check.
         var isAdmin = roleNames.Any(r => IsRole(r, "Admin") || IsRole(r, "Super Admin") || IsRole(r, "LRN Admin"));
-        var isArManager = roleNames.Any(r => IsRole(r, "AR Manager"));
-        var isArReviewer = roleNames.Any(r => IsRole(r, "AR Reviewer") || IsRole(r, "AR Analyser") || IsRole(r, "AR Analyzer"));
-        var isClientManager = roleNames.Any(r => IsRole(r, "Client Manager"));
-        var isAccountManager = roleNames.Any(r => IsRole(r, "Account Manager"));
-        // The AR Workbench roles in dbo.Roles all start with "AR Workbench - " (the same prefix
-        // LRN.ReportsApi uses to find them - see LRNMaster_01_ARWB_Roles_Access.sql).
-        var isArWorkbenchUser = roleNames.Any(r => (r ?? string.Empty).TrimStart().StartsWith("AR Workbench - ", StringComparison.OrdinalIgnoreCase));
-        var isDenialWorkflowUser = isArManager || isArReviewer || isClientManager || isAccountManager || isArWorkbenchUser;
+        var isDenialWorkflowUser = IsDenialWorkflowUser(roleNames);
 
         // Only an admin without a Denial Workflow / AR Workbench role may sign in without labs.
         var requiresLabs = !(isAdmin && !isDenialWorkflowUser);
@@ -140,6 +133,20 @@ public sealed class LrnSignInService
                          ?? mappedLabs.FirstOrDefault()?.Name;
         return new(LrnSignInOutcome.Ok, new ClaimsPrincipal(identity), defaultLab, isAdmin, isDenialWorkflowUser);
     }
+
+    /// <summary>
+    /// True when any of the roles gives access to the AR Workbench (Denial Workflow) app. Shared by
+    /// sign-in and the navbar, which adds an AR Workbench link for these users.
+    /// </summary>
+    public static bool IsDenialWorkflowUser(IEnumerable<string?> roleNames)
+        => roleNames.Any(r =>
+            IsRole(r, "AR Manager")
+            || IsRole(r, "AR Reviewer") || IsRole(r, "AR Analyser") || IsRole(r, "AR Analyzer")
+            || IsRole(r, "Client Manager")
+            || IsRole(r, "Account Manager")
+            // The AR Workbench roles in dbo.Roles all start with "AR Workbench - " (the same prefix
+            // LRN.ReportsApi uses to find them - see LRNMaster_01_ARWB_Roles_Access.sql).
+            || (r ?? string.Empty).TrimStart().StartsWith("AR Workbench - ", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Role names compared ignoring case, spaces and punctuation: "AR Manager" = "ARManager".</summary>
     public static bool IsRole(string? actual, string expected)

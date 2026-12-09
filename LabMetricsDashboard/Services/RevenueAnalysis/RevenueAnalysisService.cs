@@ -23,6 +23,9 @@ public interface IRevenueAnalysisService
 
     /// <summary>The lab's dashboards still on disk, newest first.</summary>
     IReadOnlyList<RevenueAnalysisMeta> ListForLab(string labKey);
+
+    /// <summary>Removes a built dashboard. False when its files could not be removed.</summary>
+    bool Delete(string token);
 }
 
 /// <summary>
@@ -361,7 +364,20 @@ public sealed class RevenueAnalysisService : IRevenueAnalysisService
             foreach (var row in await repo.GetCategoriesAsync(ct))
             {
                 var key = DenialCodeKey.Normalize(row.DenialCode);
-                if (key.Length > 0) denials.TryAdd(key, ((row.Description ?? "").Trim(), (row.ActionCategory ?? "").Trim()));
+                if (key.Length == 0) continue;
+                var entry = ((row.Description ?? "").Trim(), (row.ActionCategory ?? "").Trim());
+
+                // Several master rows can normalize to one code ("96" and "OA96" -> 96). The master is
+                // read ordered by category, so a row with a BLANK category arrives first - and taking
+                // the first row let "OA96 (no category)" hide "96 = Medical Necessity", which sent
+                // hundreds of claims to "Uncategorized". A row that has a category always wins; among
+                // equals the first is kept, and a description fills in when the kept row has none.
+                if (!denials.TryGetValue(key, out var kept))
+                    denials[key] = entry;
+                else if (kept.Item2.Length == 0 && entry.Item2.Length > 0)
+                    denials[key] = (kept.Item1.Length > 0 ? kept.Item1 : entry.Item1, entry.Item2);
+                else if (kept.Item1.Length == 0 && entry.Item1.Length > 0)
+                    denials[key] = (entry.Item1, kept.Item2);
             }
             foreach (var row in await repo.GetNonCollectibleAsync(ct))
             {
@@ -432,6 +448,17 @@ public sealed class RevenueAnalysisService : IRevenueAnalysisService
             .OrderByDescending(m => m.GeneratedOnUtc)
             .Take(10)
             .ToList();
+    }
+
+    public bool Delete(string token)
+    {
+        if (!IsToken(token)) return false;
+        // The metadata goes first: without it the dashboard is neither listed, opened nor reused, even
+        // if the page itself is being downloaded right now (CleanupExpired removes that file later).
+        TryDelete(MetaPath(token));
+        if (File.Exists(MetaPath(token))) return false;
+        TryDelete(HtmlPath(token));
+        return true;
     }
 
     private RevenueAnalysisMeta? FindReusable(RevenueAnalysisRequest request) =>

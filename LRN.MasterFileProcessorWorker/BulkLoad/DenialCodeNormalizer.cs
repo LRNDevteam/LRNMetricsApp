@@ -194,10 +194,10 @@ public static class DenialCodeNormalizer
 
     /// <summary>
     /// Everything the derived columns carry for one denial cell. For each code that survives
-    /// normalization: description and action category from the Denial Category Master (matched on
-    /// the normalized code), else from the Denial-Action masters; action code, SLA and priority from
-    /// the Denial-Action masters. Each value is the text alone, multi-code cells joined with "; ",
-    /// a value repeated across the cell's codes written once.
+    /// normalization: description and denial category from the Denial Category Master (matched on the
+    /// normalized code; a missing description falls back to the Denial-Action masters), everything
+    /// else from the Denial-Action masters (matched on the raw code first). Each value is the text
+    /// alone, multi-code cells joined with "; ", a value repeated across the cell's codes written once.
     /// </summary>
     public static DenialDerivedValues DeriveAll(
         string? rawDenialCode,
@@ -206,6 +206,12 @@ public static class DenialCodeNormalizer
     {
         var description = new ValueList();
         var category = new ValueList();
+        var classification = new ValueList();
+        var coverage = new ValueList();
+        var icd = new ValueList();
+        var validity = new ValueList();
+        var actionCategory = new ValueList();
+        var task = new ValueList();
         var actionCode = new ValueList();
         var sla = new ValueList();
         var priority = new ValueList();
@@ -216,20 +222,32 @@ public static class DenialCodeNormalizer
             // Same codes as the normalized column: an excluded code is neither described nor
             // reported as unresolved.
             var (key, excluded) = Strip(code);
-            if (excluded || key.Length == 0 || !seen.Add(key)) continue;
+            if (excluded || key.Length == 0) continue;
 
             var info = lookup.ResolveInfo(code);
 
-            if (string.IsNullOrWhiteSpace(info.Description)) unresolved?.Add(key);
+            // One description and category per normalized code: "CO97, PR97" is described once.
+            if (seen.Add(key))
+            {
+                if (string.IsNullOrWhiteSpace(info.Description)) unresolved?.Add(key);
+                description.Add(info.Description);
+                category.Add(info.Category);
+            }
 
-            description.Add(info.Description);
-            category.Add(info.ActionCategory);
+            // The Denial-Action masters hold CO97 and PR97 as separate codes, so each is looked up.
+            classification.Add(info.Classification);
+            coverage.Add(info.CoverageStatus);
+            icd.Add(info.IcdComplianceStatus);
+            validity.Add(info.Validity);
+            actionCategory.Add(info.ActionCategory);
+            task.Add(info.Task);
             actionCode.Add(info.ActionCode);
             sla.Add(info.Sla);
             priority.Add(info.Priority);
         }
 
-        return new DenialDerivedValues(description.Joined, category.Joined, actionCode.Joined, sla.Joined, priority.Joined);
+        return new DenialDerivedValues(description.Joined, category.Joined, actionCode.Joined, sla.Joined, priority.Joined,
+            classification.Joined, coverage.Joined, icd.Joined, validity.Joined, actionCategory.Joined, task.Joined);
     }
 
     /// <summary>Distinct non-blank values in first-seen order, joined with "; ".</summary>
@@ -250,11 +268,17 @@ public static class DenialCodeNormalizer
 
 /// <summary>The derived denial columns for one denial cell; null where nothing was found.</summary>
 public sealed record DenialDerivedValues(
-    string? Description, string? ActionCategory, string? ActionCode, string? Sla, string? Priority);
+    string? Description, string? Category, string? ActionCode, string? Sla, string? Priority,
+    string? Classification, string? CoverageStatus, string? IcdComplianceStatus, string? Validity,
+    string? ActionCategory, string? Task);
 
 /// <summary>What one master row says about a denial code. Any field may be blank.</summary>
+/// <param name="ActionCategory">The Denial-Action masters' action category (Appeal, Rebill, ...).</param>
+/// <param name="Category">The Denial Category Master's category (Bundling, Medical Necessity, ...).</param>
 public sealed record DenialCodeInfo(
-    string? Description = null, string? ActionCategory = null, string? ActionCode = null, string? Sla = null, string? Priority = null)
+    string? Description = null, string? ActionCategory = null, string? ActionCode = null, string? Sla = null, string? Priority = null,
+    string? Category = null, string? Classification = null, string? CoverageStatus = null, string? IcdComplianceStatus = null,
+    string? Validity = null, string? Task = null)
 {
     public static readonly DenialCodeInfo Empty = new();
 }
@@ -262,13 +286,14 @@ public sealed record DenialCodeInfo(
 /// <summary>
 /// The denial code lookups behind the derived columns.
 ///
-/// <para><b>Description and action category</b> come from the Denial Category Master
+/// <para><b>Description and denial category</b> come from the Denial Category Master
 /// (<c>LRNMaster.dbo.DenialCategoryMaster</c>), matched on the NORMALIZED code - the master holds
-/// the common codes (10, B7, OA252), so CO10, PR10 and PI10 all find "10". A code the Category
-/// Master does not have falls back to the Denial-Action cascade below.</para>
+/// the common codes (10, B7, OA252), so CO10, PR10 and PI10 all find "10". A code without a
+/// description there falls back to the Denial-Action cascade below; a category never does, because
+/// the two masters' categories mean different things.</para>
 ///
-/// <para><b>Action code, SLA and priority</b> - and the fallback description / category - come from
-/// the Denial-Action cascade, in the order the requirements define it:</para>
+/// <para><b>Classification, coverage status, ICD compliance, validity, action code, action category,
+/// task, SLA and priority</b> - and the fallback description - come from the Denial-Action cascade, in the order the requirements define it:</para>
 /// <list type="number">
 ///   <item>The lab's own Denial-Action master (<c>dbo.DenialCodeMaster</c>) matched on the RAW code.</item>
 ///   <item>The Denial-Action Super Master (<c>LRNMaster.dbo.DenialMapperSuperMaster</c>), RAW code.</item>
@@ -301,11 +326,11 @@ public sealed class DenialDescriptionLookup
     public int SuperCodeCount => _superByRaw.Count;
     public bool IsEmpty => _categoryByNormalized.Count == 0 && _labByRaw.Count == 0 && _superByRaw.Count == 0;
 
-    /// <summary>Adds one row of the Denial Category Master: description and action category.</summary>
-    public void AddCategory(string? denialCode, string? description, string? actionCategory)
+    /// <summary>Adds one row of the Denial Category Master: description and category.</summary>
+    public void AddCategory(string? denialCode, string? description, string? category)
     {
         var code = DenialCodeNormalizer.Clean(denialCode);
-        var info = Clean(new DenialCodeInfo(description, actionCategory));
+        var info = Clean(new DenialCodeInfo(description, Category: category));
         if (code.Length == 0 || info is null) return;
 
         // A master row written with a CO/PR/PI group ("CO10") is filed under its common code;
@@ -337,28 +362,68 @@ public sealed class DenialDescriptionLookup
         var clean = Clean(info);
         if (code.Length == 0 || clean is null) return;
 
-        byRaw.TryAdd(code, clean);
+        Put(byRaw, code, clean);
 
         // An OA row is kept apart from the plain code it normalizes to (OA97 vs 97): it answers
         // only the OA fallback, so the CO/PR/PI wording of 97 is what a bare 97 finds.
         var oa = DenialCodeNormalizer.OaForm(code);
         if (oa is not null)
         {
-            byOa.TryAdd(oa, clean);
+            Put(byOa, oa, clean);
             return;
         }
 
         // CO10, PR10 and PI10 all collapse onto "10" here. They carry the same values, so the
         // first one read wins and which one that was does not matter.
         var normalized = DenialCodeNormalizer.Normalize(code);
-        if (normalized.Length > 0) byNormalized.TryAdd(normalized, clean);
+        if (normalized.Length > 0) Put(byNormalized, normalized, clean);
+    }
+
+    /// <summary>
+    /// Files a row under its code. The Denial-Action masters can hold several rows per code, one per
+    /// coverage status and ICD compliance status, and a claim line carries neither to choose with.
+    /// The row that applies whatever the status (both N/A) wins, as in the Denial Database worker;
+    /// without one, only the values every row agrees on are kept.
+    /// </summary>
+    private static void Put(Dictionary<string, DenialCodeInfo> rows, string code, DenialCodeInfo row)
+    {
+        if (!rows.TryGetValue(code, out var kept)) rows[code] = row;
+        else if (AppliesToAnyStatus(kept)) return;
+        else if (AppliesToAnyStatus(row)) rows[code] = row;
+        else rows[code] = new DenialCodeInfo(
+            kept.Description ?? row.Description,
+            Agreed(kept.ActionCategory, row.ActionCategory), Agreed(kept.ActionCode, row.ActionCode),
+            Agreed(kept.Sla, row.Sla), Agreed(kept.Priority, row.Priority),
+            Classification: Agreed(kept.Classification, row.Classification),
+            CoverageStatus: Agreed(kept.CoverageStatus, row.CoverageStatus),
+            IcdComplianceStatus: Agreed(kept.IcdComplianceStatus, row.IcdComplianceStatus),
+            Validity: Agreed(kept.Validity, row.Validity),
+            Task: Agreed(kept.Task, row.Task));
+    }
+
+    /// <summary>
+    /// The shared value, or <see cref="Varies"/>. Not null: null means "this master has no value"
+    /// and would let the next master in the cascade answer instead.
+    /// </summary>
+    private static string? Agreed(string? a, string? b)
+        => string.Equals(a, b, StringComparison.OrdinalIgnoreCase) ? a : Varies;
+
+    /// <summary>A value that depends on the claim's coverage / ICD status; written as blank.</summary>
+    private const string Varies = "";
+
+    private static bool AppliesToAnyStatus(DenialCodeInfo row)
+    {
+        // "" is Varies here - a merged row - so only a missing status or an explicit N/A counts.
+        static bool IsNa(string? v) => v is null || v.ToUpperInvariant() is "N/A" or "NA" or "BLANK";
+        return IsNa(row.CoverageStatus) && IsNa(row.IcdComplianceStatus);
     }
 
     /// <summary>Trims every field; null when nothing is left, so a blank row is never a match.</summary>
     private static DenialCodeInfo? Clean(DenialCodeInfo info)
     {
         static string? T(string? v) => string.IsNullOrWhiteSpace(v) ? null : v.Trim();
-        var clean = new DenialCodeInfo(T(info.Description), T(info.ActionCategory), T(info.ActionCode), T(info.Sla), T(info.Priority));
+        var clean = new DenialCodeInfo(T(info.Description), T(info.ActionCategory), T(info.ActionCode), T(info.Sla), T(info.Priority),
+            T(info.Category), T(info.Classification), T(info.CoverageStatus), T(info.IcdComplianceStatus), T(info.Validity), T(info.Task));
         return clean == DenialCodeInfo.Empty ? null : clean;
     }
 
@@ -399,7 +464,13 @@ public sealed class DenialDescriptionLookup
 
         return new DenialCodeInfo(
             Description: category?.Description ?? First(i => i.Description),
-            ActionCategory: category?.ActionCategory ?? First(i => i.ActionCategory),
+            Category: category?.Category,
+            Classification: First(i => i.Classification),
+            CoverageStatus: First(i => i.CoverageStatus),
+            IcdComplianceStatus: First(i => i.IcdComplianceStatus),
+            Validity: First(i => i.Validity),
+            ActionCategory: First(i => i.ActionCategory),
+            Task: First(i => i.Task),
             ActionCode: First(i => i.ActionCode),
             Sla: First(i => i.Sla),
             Priority: First(i => i.Priority));

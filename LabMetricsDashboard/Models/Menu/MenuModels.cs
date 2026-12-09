@@ -70,23 +70,17 @@ public sealed class MenuRoleOptionDto
     public bool IsActive { get; set; }
 }
 
-public sealed class RoleMenuSaveDto
+/// <summary>Admin &gt; Access Control save for one role. A null list is a tab that is not being saved.</summary>
+public sealed class RoleAccessSaveDto
 {
     public int RoleId { get; set; }
-    public List<int> MenuIds { get; set; } = new();
+    public List<int>? MenuIds { get; set; }
 
-    /// <summary>
-    /// Non-menu UI elements toggled on the same screen (header chat icon, help-bubble
-    /// shortcut). Saved together with the menus so one Save button covers both.
-    /// </summary>
-    public List<RoleFeatureDto> Features { get; set; } = new();
-}
+    /// <summary>Other Screen Access. A key that is absent goes back to Default.</summary>
+    public List<RoleFeatureDto>? Features { get; set; }
 
-/// <summary>Admin &gt; Report Visibility save: one role's Report.* rows (absent key = Default).</summary>
-public sealed class RoleFeatureSaveDto
-{
-    public int RoleId { get; set; }
-    public List<RoleFeatureDto> Features { get; set; } = new();
+    /// <summary>Report Visibility (Report.* keys). A key that is absent goes back to Default.</summary>
+    public List<RoleFeatureDto>? Reports { get; set; }
 }
 
 /// <summary>A togglable UI element that is not a navbar menu item.</summary>

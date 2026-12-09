@@ -88,6 +88,28 @@
                     </button>
                 }
 
+                @if (Model.CanImport && insightSnapshot is null && Model.LastImport is { LiveRowCount: > 0 })
+                {
+                    @* Undo for a workbook loaded into the wrong week: takes the newest import on this
+                       tab back out, and nothing else. *@
+                    <button type="button" class="btn btn-sm btn-outline-danger"
+                            data-bs-toggle="modal" data-bs-target="#confirmDeleteImportModal"
+                            title="Delete the rows added by the last import on this tab">
+                        <i class="bi bi-arrow-counterclockwise"></i> Delete last import
+                    </button>
+                }
+                else if (Model.CanImport && insightSnapshot is null)
+                {
+                    @* Shown greyed out rather than hidden, so it is clear why there is nothing to undo.
+                       Imports made before import logging existed have no record and cannot be undone. *@
+                    <span class="d-inline-block" tabindex="0"
+                          title="No import to undo on this tab. Only imports made since import logging was added can be deleted here; earlier uploads need the clean-up script.">
+                        <button type="button" class="btn btn-sm btn-outline-danger" disabled style="pointer-events:none;">
+                            <i class="bi bi-arrow-counterclockwise"></i> Delete last import
+                        </button>
+                    </span>
+                }
+
                 @if (Model.CanCopyWeek && isCurrent)
                 {
                     <form method="post" asp-action="CopyToPreviousWeek" asp-route-lab="@Model.CurrentLab"
@@ -761,6 +783,53 @@
                         <input type="hidden" name="id" id="deleteRowId" value="" />
                         <input type="hidden" name="bucket" value="@Model.Bucket" />
                         <button type="submit" class="btn btn-sm btn-danger"><i class="bi bi-trash"></i> Delete</button>
+                    </form>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@if (Model.CanImport && insightSnapshot is null && Model.LastImport is { LiveRowCount: > 0 } lastImport)
+{
+    var lastTabName = isCurrent ? "Current Week" : "Previous Week";
+    <div class="modal fade" id="confirmDeleteImportModal" tabindex="-1" aria-labelledby="confirmDeleteImportLabel" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="confirmDeleteImportLabel">Delete the last import?</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body" style="font-size:.9rem;">
+                    <dl class="row mb-2" style="font-size:.85rem;">
+                        <dt class="col-4">File</dt>
+                        <dd class="col-8 text-break">@(string.IsNullOrWhiteSpace(lastImport.FileName) ? "(unnamed)" : lastImport.FileName)</dd>
+                        <dt class="col-4">Imported</dt>
+                        <dd class="col-8">@lastImport.ImportedOn.ToLocalTime().ToString("dd MMM yyyy HH:mm") by @(lastImport.ImportedBy ?? "unknown")</dd>
+                        <dt class="col-4">Week</dt>
+                        <dd class="col-8">@DenialInsightBuckets.WeekRangeLabel(lastImport.WeekStart)</dd>
+                    </dl>
+                    <ul class="mb-2 ps-3">
+                        <li>
+                            The <strong>@lastImport.LiveRowCount.ToString("N0")</strong> row(s) this import added to
+                            <strong>@lastTabName</strong> for <strong>@Model.CurrentLab</strong> are <strong class="text-danger">deleted</strong>.
+                        </li>
+                        <li>Rows from other imports, and other weeks, are not touched.</li>
+                        <li class="text-muted">
+                            A row that already existed and was refreshed by this import is deleted too &mdash;
+                            its earlier content is not restored.
+                        </li>
+                    </ul>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <form method="post" asp-action="DeleteLastImport" asp-route-lab="@Model.CurrentLab">
+                        @Html.AntiForgeryToken()
+                        <input type="hidden" name="bucket" value="@Model.Bucket" />
+                        <input type="hidden" name="batchId" value="@lastImport.BatchId" />
+                        <button type="submit" class="btn btn-sm btn-danger">
+                            <i class="bi bi-trash"></i> Yes, delete @lastImport.LiveRowCount.ToString("N0") row(s)
+                        </button>
                     </form>
                 </div>
             </div>
