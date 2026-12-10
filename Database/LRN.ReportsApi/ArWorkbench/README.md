@@ -13,6 +13,8 @@ There are two sets of scripts, each in its own folder:
 Database\LRN.ReportsApi\ArWorkbench\
   1_RUN_IN_LRNMASTER_ARWB_Setup.sql      <- run first, once, in LRNMaster      (LRNMaster\01-03 merged)
   2_RUN_IN_EACH_LAB_DB_ARWB_Setup.sql    <- run second, in every lab database   (LabDatabase\01-07, 09, 10 merged)
+  3_VERIFY_ALL_LAB_DBS_ARWB.sql          <- read-only health check of every lab database on the instance
+  Run-LabSetup-AllLabs.ps1               <- runs file 2 in every lab database, then file 3
   RUN_InHealth_Initial_Setup.sql         <- SQLCMD runbook for one lab's first-time setup (both databases)
   Build-MergedScripts.ps1                <- regenerates the two merged files
   LRNMaster\    LRNMaster_01 .. 03       (source scripts)
@@ -26,6 +28,10 @@ Database\LRN.ReportsApi\ArWorkbench\
 | 1 | `1_RUN_IN_LRNMASTER_ARWB_Setup.sql` (LRNMaster_01, 02, 03) | LRNMaster, once per environment |
 | 2 | `2_RUN_IN_EACH_LAB_DB_ARWB_Setup.sql` (01–07, 09 and 10) | each lab database |
 | 3 | `EXEC dbo.ARWB_usp_LoadClaimsFromSource @RunBy = N'your.name';` (or Data Processing › Run) | each lab database |
+
+To set up or repair every lab database of an instance at once, `Run-LabSetup-AllLabs.ps1 -Server <instance> -User <login> -Apply` runs file 2 in every database that has `dbo.ClaimLevelData` (without `-Apply` it only lists them), then `3_VERIFY_ALL_LAB_DBS_ARWB.sql`. That script is read-only and can be run on its own from any database. It reports PASS or FAIL per lab database for objects, master-data seed keys, orphan claim keys, disabled or untrusted foreign keys, the procedure version and, with `@ReferenceDb`, column differences.
+
+**Copying ARWB objects from another database (schema-only) is not a deployment.** It leaves the master data empty, and the first sync fails with `FK_ARWB_Claim_WorkflowTemplate` / `FK_ARWB_Claim_ArQueue`. Since this release the sync stops first with error 51005. Run file 2 in that database to fill the missing rows.
 
 Both are idempotent, so re-running them (for example after an update) is safe. They are **generated** by `Build-MergedScripts.ps1` from the numbered scripts: edit the numbered scripts, then run `.\Build-MergedScripts.ps1` in this folder. Left out of the merged files on purpose: `00` (destructive), `08` (optional index on a source table) and `RUN_InHealth_Initial_Setup.sql`.
 

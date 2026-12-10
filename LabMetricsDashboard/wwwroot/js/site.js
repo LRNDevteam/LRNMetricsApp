@@ -120,6 +120,22 @@
     });
 })();
 
+/* CSP (script-src 'self' 'nonce-…') blocks inline event handlers (onclick=, onchange=, onsubmit=).
+   Views declare the behaviour with data attributes instead; these delegated listeners run it:
+     data-autosubmit            on a select / input: submit its form when the value changes
+     data-confirm="message"     on a form: ask before submitting (cancel = no submit)  */
+(() => {
+    document.addEventListener("change", (e) => {
+        const el = e.target.closest ? e.target.closest("[data-autosubmit]") : null;
+        if (el && el.form) el.form.submit(); // same as the inline this.form.submit() handler it replaces
+    });
+    document.addEventListener("submit", (e) => {
+        const form = e.target;
+        const msg = form && form.getAttribute ? form.getAttribute("data-confirm") : null;
+        if (msg && !window.confirm(msg)) e.preventDefault();
+    }, true);
+})();
+
 window.rptExportBusy = function (btn, html) {
     if (!btn) return;
     btn.classList.add("rpt-toolbar-busy");

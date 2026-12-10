@@ -35,8 +35,8 @@ public interface IRevenueAnalysisService
 /// <para>A build reads every claim in the DOS window, so it runs as a background job the launcher
 /// page polls rather than inside the request. At most <c>RevenueAnalysis:MaxConcurrentBuilds</c>
 /// (default 2) run at once. Pages are stored gzip-compressed under <c>RevenueAnalysis:OutputFolder</c>
-/// (default %TEMP%\LabMetricsDashboard\RevenueAnalysis) for <c>RevenueAnalysis:RetentionHours</c>
-/// (default 24), and a request identical to one already built today reuses it.</para>
+/// (default %TEMP%\LabMetricsDashboard\RevenueAnalysis) and kept until a user deletes them; a request
+/// identical to one already built today reuses it.</para>
 /// </summary>
 public sealed class RevenueAnalysisService : IRevenueAnalysisService
 {
@@ -64,7 +64,6 @@ public sealed class RevenueAnalysisService : IRevenueAnalysisService
     }
 
     private int MaxClaims => Math.Max(1000, _configuration.GetValue("RevenueAnalysis:MaxClaims", 600_000));
-    private TimeSpan Retention => TimeSpan.FromHours(Math.Max(1, _configuration.GetValue("RevenueAnalysis:RetentionHours", 24)));
     private int CommandTimeoutSeconds => Math.Max(60, _configuration.GetValue("RevenueAnalysis:CommandTimeoutSeconds", 900));
 
     // ---------------------------------------------------------------- jobs
@@ -113,7 +112,7 @@ public sealed class RevenueAnalysisService : IRevenueAnalysisService
             try
             {
                 job.State = RevenueAnalysisJobState.Running;
-                CleanupExpired();
+                RemoveDeletedPages();
 
                 using var scope = _scopes.CreateScope();
                 var sp = scope.ServiceProvider;
@@ -437,24 +436,20 @@ public sealed class RevenueAnalysisService : IRevenueAnalysisService
         return File.Exists(path) ? path : null;
     }
 
-    public IReadOnlyList<RevenueAnalysisMeta> ListForLab(string labKey)
-    {
-        var cutoff = DateTime.UtcNow - Retention;
-        return Directory.EnumerateFiles(_folder, "*.json")
+    /// <summary>Every dashboard built for the lab, newest first: none is hidden by age or count.</summary>
+    public IReadOnlyList<RevenueAnalysisMeta> ListForLab(string labKey) =>
+        Directory.EnumerateFiles(_folder, "*.json")
             .Select(p => GetMeta(Path.GetFileNameWithoutExtension(p)))
-            .Where(m => m is not null && m.GeneratedOnUtc >= cutoff
-                        && string.Equals(m.LabKey, labKey, StringComparison.OrdinalIgnoreCase))
+            .Where(m => m is not null && string.Equals(m.LabKey, labKey, StringComparison.OrdinalIgnoreCase))
             .Select(m => m!)
             .OrderByDescending(m => m.GeneratedOnUtc)
-            .Take(10)
             .ToList();
-    }
 
     public bool Delete(string token)
     {
         if (!IsToken(token)) return false;
         // The metadata goes first: without it the dashboard is neither listed, opened nor reused, even
-        // if the page itself is being downloaded right now (CleanupExpired removes that file later).
+        // if the page itself is being downloaded right now (RemoveDeletedPages removes that file later).
         TryDelete(MetaPath(token));
         if (File.Exists(MetaPath(token))) return false;
         TryDelete(HtmlPath(token));
@@ -464,18 +459,28 @@ public sealed class RevenueAnalysisService : IRevenueAnalysisService
     private RevenueAnalysisMeta? FindReusable(RevenueAnalysisRequest request) =>
         ListForLab(request.LabKey).FirstOrDefault(m => m.CacheKey == request.CacheKey);
 
-    private void CleanupExpired()
+    /// <summary>
+    /// Generated dashboards are kept until someone deletes them: nothing expires by age. This only
+    /// finishes a user's Delete whose page file was in use at the time (its metadata is already gone).
+    /// The hour's grace leaves alone a build that has written its page but not yet its metadata.
+    /// </summary>
+    private void RemoveDeletedPages()
     {
-        var cutoff = DateTime.UtcNow - Retention;
-        foreach (var file in Directory.EnumerateFiles(_folder))
+        var cutoff = DateTime.UtcNow.AddHours(-1);
+        foreach (var file in Directory.EnumerateFiles(_folder, "*.html.gz"))
         {
             try
             {
-                if (File.GetLastWriteTimeUtc(file) < cutoff) File.Delete(file);
+                var token = Path.GetFileName(file)[..^".html.gz".Length];
+                if (IsToken(token) && !File.Exists(MetaPath(token)) && File.GetLastWriteTimeUtc(file) < cutoff)
+                    File.Delete(file);
             }
             catch (IOException)
             {
                 // In use (being served); the next build tries again.
+            }
+            catch (UnauthorizedAccessException)
+            {
             }
         }
     }

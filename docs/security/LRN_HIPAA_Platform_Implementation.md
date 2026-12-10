@@ -2,7 +2,8 @@
 
 **Version 2.0 · 27 Oct 2026 · Prepared by Jameel** — supersedes *AR Workbench — HIPAA-Compliant Azure Blob Document Storage* v1.0 (26 Oct 2026), which is now **Wave 1** of this document.
 **Applies to:** every project in the `LRNMetricsApp` repository (branch `main` at `99eff65`).
-**Status:** Wave 1 (AR Workbench) implemented on branch `feature/arwb-hipaa-blob-documents`; Wave 0 implemented on `security/hipaa-phase0` (not merged); Waves 2–6 specified, not started.
+**Status:** Wave 1 (AR Workbench) implemented, now on `main`; Wave 0 implemented on `security/hipaa-phase0` (not merged — its Reports API lab-access part, P0-D, was ported onto `main` on 10 Dec 2026); Waves 2–6 specified, not started.
+**Update 10 Dec 2026:** LRN.ReportsApi checklist fixes (API-01 to API-19, plus the ReportsApi parts of CC-08, CC-10, CC-15, CC-17, CC-18) are in the working tree on `main`, not yet committed — see **B15**. Tracker: `docs/security/LRN_HIPAA_Checklist_Tracker.xlsx`, sheet *ReportsApi*. Content Security Policy for the API, the LRN Metrics web app and the workers (WEB-11): see **B16**.
 
 This document has two parts:
 
@@ -81,16 +82,16 @@ One pattern, already built for AR Workbench in Wave 1, is reused by every wave. 
 | G7 | ReportsApi (AR Workbench) | Refused downloads not recorded | Incomplete audit | `Blocked` access type with a reason | 1 ✔ |
 | G8 | ReportsApi (AR Workbench) | UI offered tif/tiff/gif, server rejected them | Scanned TIFFs refused | File signatures added | 1 ✔ |
 | G9 | ARWorkbench (React) | CIP attachment download ignored errors | Refusals failed silently | Error shown | 1 ✔ |
-| G10 | **Several** | **Real SQL passwords committed** in `CaptureDataApp`, `ClaimLineCSVDataCapture` and `LRN.AveragesImport` `appsettings.json`; **live Teams webhook URLs** in `LRN.ReportsApi` and `PredictionAnalysisApp` `appsettings.json` | Anyone with repository access can reach lab databases holding PHI | **Rotate every exposed credential now**, move to Key Vault, purge from git history (decision D6) | 0 |
-| G11 | ReportsApi / MVC | Lab access not enforced server-side on every endpoint | A user could request another lab's PHI | Done on `security/hipaa-phase0` (P0-C, P0-D) — merge it | 0 |
+| G10 | **Several** | **Real SQL passwords committed** in `CaptureDataApp`, `ClaimLineCSVDataCapture` and `LRN.AveragesImport` `appsettings.json`; **live Teams webhook URLs** in `LRN.ReportsApi` and `PredictionAnalysisApp` `appsettings.json` | Anyone with repository access can reach lab databases holding PHI | **Rotate every exposed credential now**, move to Key Vault, purge from git history (decision D6). *10 Dec: the ReportsApi webhook is removed from tracked config (B15); it still needs rotating.* | 0 |
+| G11 | ReportsApi / MVC | Lab access not enforced server-side on every endpoint | A user could request another lab's PHI | ReportsApi: **done on `main`, 10 Dec** (B15, API-04 — also covers the Denial Dashboard, which had no lab check). MVC: done on `security/hipaa-phase0` (P0-C) — merge it | 0 |
 | G12 | ReportsApi (Denial Workflow) | Claim documents on disk under a **claim-ID folder**; absolute path in SQL | PHI identifier in paths and backups; same G1 risks | Move to Blob (shared store) | 2 |
-| G13 | ReportsApi (Denial Workflow) | No document access log; download not scope-checked beyond lab | No record of who opened which document | Access log + scope check on download | 2 |
-| G14 | ReportsApi (Denial Workflow) | `uploadedBy` accepted from the form | Uploader identity can be forged (164.312(a)(2)(i)) | Always the signed-in user | 2 |
+| G13 | ReportsApi (Denial Workflow) | No document access log; download not scope-checked beyond lab | No record of who opened which document | Access log + scope check on download. *10 Dec: list / download / upload / delete requests now recorded in `dbo.PhiAccessAudit` and lab-checked (B15); a dedicated document log is still Wave 2.* | 2 |
+| G14 | ReportsApi (Denial Workflow) | `uploadedBy` accepted from the form | Uploader identity can be forged (164.312(a)(2)(i)) | Always the signed-in user — **done 10 Dec** (B15) | 2 ✔ |
 | G15 | ReportsApi (Denial Workflow) | No SHA-256, no malware scan, no `no-store` | As G2, G3, G5 | Shared store does all three | 2 |
 | G16 | ReportWorker / MVC / ReportsApi | Generated report workbooks and exports (full claim lists) sit on server disks | Same as G1, for the largest PHI files we produce | Generated reports to Blob; download through the app with access log | 3 |
 | G17 | Workers | Lab master files, raw-file archives and error files on ReportEngine disks | Same as G1 | Encrypted disks now (BitLocker); ingest folders to Blob later | 4 / 6 |
 | G18 | LRN.AzBlobSync | Blob reached with a **SAS token**; Azure OpenAI with an **API key**; account `lrnbackupstorage01` not hardened | Long-lived secrets can leak; public endpoint | Managed identity for both; harden the account or move to the platform PHI account | 5 |
-| G19 | Logging | Several services log file paths and claim IDs to local text logs | PHI identifiers in logs kept 30 days on disk | Log document IDs only; review each logger (B9 rule 1) | 6 |
+| G19 | Logging | Several services log file paths and claim IDs to local text logs | PHI identifiers in logs kept 30 days on disk | Log document IDs only; review each logger (B9 rule 1). *10 Dec: ReportsApi issue files, Teams alerts and the React client log scrubbed (B15).* | 6 |
 | G20 | SQL | TDE and SQL auditing status of lab databases not documented | Unknown encryption / audit of the main PHI store | Verify TDE; enable auditing to Log Analytics | 6 |
 
 ## A5. Waves
@@ -376,3 +377,113 @@ Rollback:
 - [ ] Wave 5: no SAS or API key left; AI prompts minimised; notifications PHI-free.
 - [ ] Wave 6: TDE and SQL auditing verified; logs reviewed; alerts live.
 - [ ] Decisions D1–D6 answered and recorded.
+- [ ] ReportsApi checklist (B15): `PhiAccessAudit_Setup.sql` run in LRNMaster; API deployed; audit rows verified; vault connection strings fixed and `Security:SqlConnectionPolicy` set to `Enforce`.
+- [ ] CSP (B16): LRN Metrics web app deployed and the changed pages checked with no console CSP violations; ARWB-10 CSP for the React apps.
+
+## B15. LRN.ReportsApi — HIPAA checklist fixes (10 Dec 2026)
+
+Fixes for the *ReportsApi* sheet of `LRN_HIPAA_Checklist_Tracker.xlsx`, made on `main` (working tree, not yet committed). Every fixed item has tests in `tests/LRN.ReportsApi.Tests/HipaaReportsApiTests.cs`, tagged by item — run one with `dotnet test tests/LRN.ReportsApi.Tests --filter "HIPAA=API-04"`.
+
+### What changed
+
+| Item | Change | Files | Status |
+| --- | --- | --- | --- |
+| API-01 JWT validation | Added to the existing issuer / audience / HS256 / expiry checks: `iat` required and not in the future, `nbf` honoured, maximum lifetime `exp − iat` ≤ `DenialWorkflowAuth:MaxTokenLifetimeMinutes` (default 480 = today's LRN Metrics tokens). External client tokens held to 15–60 min. 401 reason no longer returned outside Development. | `Security/WorkflowJwt.cs`, `Controllers/AuthController.cs` | Partial — lower to 60 min once the React apps refresh tokens |
+| API-02 Client secrets | Confirmed PBKDF2-SHA256 ×210,000 and the lockout. New `SecretExpiresUtc` per client: expired secrets refused; startup warns (missing / expired / < 30 days); `--hash-secret` prints the rotation date. | `Security/ExternalApiClients.cs`, `AuthController.cs`, `Program.cs` | Partial — set the ETL client's date; plan Entra |
+| API-03 Endpoint authorization | JWT gate now **fail-closed**: every `/api` path needs a token except the allow-list in `ApiAccessPolicy` (token, health, client-logs). Second layer: authorization fallback policy (authenticated user) + `[AllowAnonymous]` on exactly the allow-listed actions; a reflection test keeps the two in step. | `Security/ApiAccessPolicy.cs`, `Security/LrnGateAuthenticationHandler.cs`, `Program.cs` | Done |
+| API-04 Lab authorization (IDOR) | Phase-0 P0-D ported onto `main`: `LabAccess` (exact site-admin roles; token lab claims; else `dbo.UserLabs`) and a global `RequireLabAccessFilter` on Denial Workflow, Denial Dashboard, AR Workbench, Analytics and Report Board — every `labId` in route, query and body checked, 403 otherwise. Closed: notes, claim history, claim documents, escalations, filter options, the whole Denial Dashboard. "Lab Admin" is no longer treated as an every-lab admin. | `Security/LabAccess.cs`, `Filters/RequireLabAccessFilter.cs` | Done |
+| API-05 PHI in URLs | AR Workbench document search is `POST` (on main). Query values redacted wherever the API writes a URL (client-error log, issue files, Teams). | `Security/PhiRedactor.cs`, `DenialWorkflowController.cs`, `DenialWorkflowIssueNotifier.cs` | Partial — GET claim/search endpoints still reach IIS logs |
+| API-06 Minimum necessary | Verified: no Entity Framework; endpoints return purpose-built DTOs. | — | Partial — per-screen field review |
+| API-07 Access audit | `PhiAccessAuditMiddleware` → `dbo.PhiAccessAudit` (LRNMaster): user / client, roles, labs, endpoint, path (no query), record ids, status, outcome, time, IP, correlation id. Outside the gate, so 401 / 403 / 500 are recorded. Batched in the background; append-only table; 6-year retention. | `Security/PhiAccessAudit.cs`, `Database/LRN.ReportsApi/PhiAccessAudit_Setup.sql` | Partial — run the script, deploy |
+| API-08 Response caching | Every `/api` response: `Cache-Control: no-store, no-cache, must-revalidate, private`, `Pragma: no-cache`, `Expires: 0`. | `Security/SecurityHeaders.cs` | Done |
+| API-09 Error leakage | Production errors → ProblemDetails with a correlation id; exception text scrubbed of row values before the log, issue files and Teams; SQL errors in worklist upload no longer echoed to users. | `Security/ApiErrorHandling.cs`, `Security/PhiRedactor.cs` | Done |
+| API-10 CORS | Verified: `lrnanalytics.com` origins only, never `*`; localhost in Development only. Moved to `ApiCors`. | `Security/ApiCors.cs` | Done |
+| API-11 Swagger | Verified: Development only; Production returns 401 for `/swagger`. | `Program.cs`, `web.config` | Done |
+| API-12 Rate limiting | 1,200/min per user or API client, 120/min per IP for anonymous / public resolve, 10/min per IP on the token endpoint; 429 + Retry-After. | `Security/ApiRateLimiting.cs` | Partial — model input validation |
+| API-13 SQL injection | Reviewed: all values parameterised; dynamic identifiers come from whitelists / real columns / constants. No change. | — | Done |
+| API-14 – API-19 | AR Workbench Blob storage, managed identity, file signatures, GUID names, SHA-256, document access log are on `main` (tracker previously said "branch"). Denial Workflow document requests are now in `dbo.PhiAccessAudit`. | — | Partial — deploy Bicep, Defender, Wave 2 |
+| CC-08 | `SqlConnectionPolicy` (same as the worker): Encrypt forced on, `TrustServerCertificate=True` / `sa` logged; ships as `Warn`. | `Security/SqlConnectionPolicy.cs` | Partial — fix vault secrets, then `Enforce` |
+| CC-10 | Live Teams webhook removed from tracked `appsettings.json`; test fails if a webhook / password / key reappears. | `appsettings.json` | Partial — rotate the webhook |
+| G14 | Claim documents are always recorded as uploaded by the signed-in user. | `DenialWorkflowController.cs` | Done |
+
+### Deployment steps
+
+1. Run `Database/LRN.ReportsApi/PhiAccessAudit_Setup.sql` in **LRNMaster** (idempotent). Until it exists the API logs "PHI access audit: N entries not written" once a minute and keeps working.
+2. Rotate the Denial Workflow Teams webhook (it is in git history) and store the new one as Key Vault secret `DenialWorkflowSupport--TeamsWebhookUrl`. Until then Teams alerts for API issues stop; issue files are still written.
+3. Deploy the API. Watch the startup log for `SQL connection policy:` warnings and external-client secret warnings.
+4. Check in UAT: open a claim's notes, documents and history for an assigned lab (works) and change `labId` in the URL to another lab (403); confirm rows in `dbo.PhiAccessAudit`.
+5. After the vault connection strings drop `TrustServerCertificate=True`, set `Security:SqlConnectionPolicy` to `Enforce`.
+
+### Behaviour changes to know about
+
+- A user whose token does not list a lab now gets **403** from any Denial Workflow / Denial Dashboard / AR Workbench / Analytics / Report Board call for that lab. Before, several of those endpoints answered.
+- Requests to an unknown `/api` route, or to `/swagger` in Production, get **401** instead of 404.
+- The 401 body says "Token missing, invalid or expired." outside Development; the precise reason is in the API log.
+- More than 1,200 requests a minute from one user, or 10 token attempts a minute from one IP, get **429**. Limits are under `Security:RateLimiting`. If the API is ever put behind a proxy, add forwarded-headers handling first, or every caller shares one IP.
+
+### Test evidence (10 Dec 2026)
+
+| Run | Result |
+| --- | --- |
+| `HIPAA=API-01` / `02` / `03` / `04` / `05` / `07` / `08` / `09` / `10` / `12` | 12 / 4 / 12 / 17 / 3 / 8 / 4 / 6 / 2 / 4 passed |
+| `HIPAA=CC-08` / `CC-10` / `CC-18` | 7 / 2 / 1 passed |
+| Full `LRN.ReportsApi.Tests` | 719 of 720 passed. The one failure, `DenialSummaryRequestValidationTests.Only_ar_manager_and_admin_can_write("Lab User")`, failed identically before these changes (baseline 637 / 638). |
+| `LRN.ReportWorker` build (references ReportsApi) | Succeeded |
+| Production-mode smoke run (isolated: no Key Vault, unreachable SQL) | `/health` 200; `/swagger` 401; no token 401 with generic reason; 30-day token 401 (lifetime); another lab's id 403 on Denial Dashboard and notes; own lab passes the filter (then fails on the unreachable DB with the generic message only); every `/api` response `no-store`; client-log URL stored as `claimId=[REDACTED]`; 4th token attempt in a minute 429 |
+
+## B16. Content Security Policy — ReportsApi, LRN Metrics web app, workers (10 Dec 2026)
+
+Tracker: *LabMetricsDashboard* sheet WEB-11. Working tree on `main`, not yet committed.
+
+### Per application
+
+| Application | Policy | Status |
+| --- | --- | --- |
+| **LRN.ReportsApi** | Serves JSON and files only, so Production denies everything: `default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`, with `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `nosniff`. Development relaxes it only so Swagger UI can run. No change needed; now pinned by tests (`HIPAA=CSP`). | Done |
+| **LabMetricsDashboard** (LRN Metrics web app) | Nonce-based policy built in `Helpers/ContentSecurityPolicy.cs` (below). Views fixed so nothing relies on what the policy blocks. | Done in code — browser check after deploy |
+| **LRN.MasterFileProcessorWorker** | Worker service (`Microsoft.NET.Sdk.Worker`): no HTTP endpoints and no HTML output, so there is nothing for a browser to apply a CSP to. | Not applicable |
+| LRN.ARWorkbench / LRN.WebUI (React) | Not changed here. Tracked as ARWB-10: the CSP belongs in each app's `public/web.config` and needs the production ReportsApi, Entra and Blob origins for `connect-src`. | Not started |
+
+### LabMetricsDashboard policy (Production)
+
+```
+default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self';
+form-action 'self' https://login.microsoftonline.com;
+img-src 'self' data: blob:; font-src 'self' data:; style-src 'self' 'unsafe-inline';
+script-src 'self' 'nonce-<random per request>'; script-src-attr 'none';
+connect-src 'self'; frame-src 'self'; worker-src 'self'; manifest-src 'self';
+upgrade-insecure-requests            (HTTPS requests only)
+```
+
+Plus `Strict-Transport-Security` (HTTPS), `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Permissions-Policy`, and `Referrer-Policy: same-origin` (was `strict-origin-when-cross-origin`).
+
+**What tightened:** `connect-src` no longer allows `localhost:*` / `127.0.0.1:*` in Production (Development only). `script-src-attr 'none'` refuses inline event handlers outright. `Referrer-Policy` no longer sends even the origin to other sites.
+
+**Allowances, and why:**
+- `style-src 'unsafe-inline'`: hundreds of `style=""` attributes and `<style>` blocks. Injected style cannot run script.
+- `frame-ancestors 'self'`, not `'none'` as the checklist suggests: the site frames its own pages (Executive Summary highlights, Report Snapshot Compare). Other origins still cannot frame it.
+- `Referrer-Policy: same-origin`, not `no-referrer`: no URL ever leaves the origin, which is the PHI concern; the same-origin Referer is kept because app-usage tracking falls back on it.
+- `RevenueAnalysisController` replaces the header with its own policy for the self-contained revenue report (inline script, Google Fonts, no network access).
+
+### Views fixed to comply
+
+| Problem | Where | Fix |
+| --- | --- | --- |
+| Inline `<script>` without the nonce (blocked) | CptSearch (2), AllLabsCollection, CollectionSummary | Nonce added; CptSearch per-lab chart moved to the Scripts section with its data in `data-*` attributes |
+| Chart.js from jsDelivr (blocked) | CptSearch | Removed — the layout already loads `~/lib/chart.js` |
+| Inline `onclick` / `onchange` / `onsubmit` | CptSearch (6), CodingSetup (2), DenialDashboard, DenialWorkflow, Prediction Diagnostics / LineDetail | `data-autosubmit` and `data-confirm="…"` handled by delegated listeners in `wwwroot/js/site.js`; CptSearch and DenialWorkflow wired with `addEventListener` |
+| Lazy-loaded tab scripts kept the partial's own (wrong) nonce | CollectionSummary | Re-created scripts are stamped with the page's nonce |
+| Nonce written into a JS string by Razor — HTML-encoding turns `+` into `&#x2B;`, so the nonce mismatched on roughly 1 page load in 3 | ClinicSummary, CollectionSummary | Read at run time with `document.currentScript.nonce` |
+
+**Rules for new views** (enforced by tests that scan `Views/**/*.cshtml` and `wwwroot/js`): every executable `<script>` carries `nonce='@Context.Items["CspNonce"]'`; no `on…=` attributes and no `javascript:` URLs; no third-party script or style hosts; never put the nonce in a JS string via Razor.
+
+### Test evidence (10 Dec 2026)
+
+| Run | Result |
+| --- | --- |
+| `LabMetricsDashboard.Tests --filter HIPAA=WEB-11` | 14 passed (policy shape per environment, plus the markup scans above) |
+| Full `LabMetricsDashboard.Tests` | 334 of 337 passed. The 3 failures are Excel workbook-shape tests (`DenialReportWorkbookShapeTests.Pivot_fill…`, `ProductionReportPivotTests…`, `CollectionSummaryPivotTests…`: sheet names / pivot fills), unrelated to CSP |
+| `LRN.ReportsApi.Tests --filter HIPAA=CSP` | 6 passed |
+| Full `LRN.ReportsApi.Tests` | 725 of 726 passed (same baseline `DenialSummaryRequestValidationTests` failure as B15) |
+
+**After deploying:** open CPT Search (expand a lab, switch tabs, trend charts), Collection Summary (lazy tabs, export), Clinic Summary drill-downs, Coding Setup (lab picker, deactivate confirm), the Prediction lab pickers and the Denial Dashboard insight upload with the browser console open; any CSP violation is reported there.

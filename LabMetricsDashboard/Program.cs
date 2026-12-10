@@ -1266,7 +1266,8 @@ app.Run();
 
 static async Task ApplySecurityHeadersMiddleware(HttpContext context, Func<Task> next)
 {
-    context.Items["CspNonce"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(16));
+    context.Items[LabMetricsDashboard.Helpers.ContentSecurityPolicy.NonceItemKey] =
+        Convert.ToBase64String(RandomNumberGenerator.GetBytes(16));
     ApplySecurityHeaders(context);
     await next();
 }
@@ -1356,33 +1357,21 @@ static void RequireVaultSecrets(IConfiguration configuration, params string[] re
 static void ApplySecurityHeaders(HttpContext context)
 {
     var environment = context.RequestServices.GetRequiredService<IWebHostEnvironment>();
-    // Local login can move between Vite, Kestrel, and IIS Express ports. Browsers
-    // validate every form redirect against form-action, so a fixed port list is
-    // fragile even when the initial POST target is present. form-action does not
-    // fall back to default-src: omit it only in Development and keep Production
-    // restricted to the origin that served the login page.
-    // login.microsoftonline.com: signing out a Microsoft user POSTs Account/Logout, which redirects
-    // to Microsoft's sign-out page - and browsers check form-action against that redirect too.
-    var formActionDirective = environment.IsDevelopment()
-        ? string.Empty
-        : "form-action 'self' https://login.microsoftonline.com; ";
 
     var headers = context.Response.Headers;
     headers["X-Content-Type-Options"] = "nosniff";
     headers["X-Frame-Options"] = "SAMEORIGIN";
-    headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
+    // same-origin: page URLs (lab, claim and filter query strings) never reach another origin, not
+    // even as a bare origin. Same-origin requests keep the Referer, which app-usage tracking
+    // falls back on (InMemoryAppUsageService).
+    headers["Referrer-Policy"] = "same-origin";
     headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=()";
-    headers["Content-Security-Policy"] =
-        "default-src 'self'; " +
-        "base-uri 'self'; " +
-        "object-src 'none'; " +
-        "frame-ancestors 'self'; " +
-        formActionDirective +
-        "img-src 'self' data: blob:; " +
-        "font-src 'self' data:; " +
-        "style-src 'self' 'unsafe-inline'; " +
-        $"script-src 'self' 'nonce-{context.Items["CspNonce"]}'; " +
-        "connect-src 'self' http://localhost:* https://localhost:* ws://localhost:* wss://localhost:* http://127.0.0.1:* https://127.0.0.1:* ws://127.0.0.1:* wss://127.0.0.1:*";
+    // Policy and the reasoning behind each allowance: Helpers/ContentSecurityPolicy.cs (HIPAA WEB-11).
+    headers[LabMetricsDashboard.Helpers.ContentSecurityPolicy.HeaderName] =
+        LabMetricsDashboard.Helpers.ContentSecurityPolicy.Build(
+            (string)context.Items[LabMetricsDashboard.Helpers.ContentSecurityPolicy.NonceItemKey]!,
+            environment.IsDevelopment(),
+            context.Request.IsHttps);
 
     if (context.Request.IsHttps)
     {

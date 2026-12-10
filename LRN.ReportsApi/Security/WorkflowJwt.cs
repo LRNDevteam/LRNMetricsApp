@@ -10,6 +10,22 @@ public static class WorkflowJwt
     public const string DefaultIssuer = "LRNMetrics";
     public const string DefaultAudience = "LRNReportsApi";
 
+    /// <summary>Allowed difference between the issuer's clock and this server's.</summary>
+    public const int ClockSkewSeconds = 120;
+
+    /// <summary>
+    /// Default ceiling on exp - iat. 480 minutes is what LabMetricsDashboard issues today
+    /// (DenialWorkflowAuth:TokenMinutes); lower DenialWorkflowAuth:MaxTokenLifetimeMinutes to 60 once
+    /// the React apps refresh their token, as the checklist asks (15 to 60 minutes).
+    /// </summary>
+    public const int DefaultMaxTokenLifetimeMinutes = 480;
+
+    public static int MaxTokenLifetimeMinutes(IConfiguration configuration)
+    {
+        var configured = configuration.GetValue<int?>("DenialWorkflowAuth:MaxTokenLifetimeMinutes");
+        return configured is > 0 ? configured.Value : DefaultMaxTokenLifetimeMinutes;
+    }
+
     public static bool TryValidate(HttpRequest request, IConfiguration configuration, out ClaimsPrincipal principal)
         => TryValidate(request, configuration, out principal, out _);
 
@@ -98,10 +114,42 @@ public static class WorkflowJwt
             return false;
         }
 
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var exp = GetLong(root, "exp");
-        if (exp <= DateTimeOffset.UtcNow.ToUnixTimeSeconds())
+        if (exp <= now)
         {
             reason = "JWT is expired.";
+            return false;
+        }
+
+        // HIPAA checklist API-01: lifetime is validated, not just expiry. A token must say when it
+        // was issued, must not be from the future, must not be used before nbf, and must not have
+        // been minted for longer than DenialWorkflowAuth:MaxTokenLifetimeMinutes - so a leaked
+        // signing key cannot be used to mint a token valid for a year.
+        var iat = GetLong(root, "iat");
+        if (iat <= 0)
+        {
+            reason = "JWT has no iat (issued-at) claim.";
+            return false;
+        }
+
+        if (iat > now + ClockSkewSeconds)
+        {
+            reason = "JWT issued-at time is in the future.";
+            return false;
+        }
+
+        var nbf = GetLong(root, "nbf");
+        if (nbf > 0 && nbf > now + ClockSkewSeconds)
+        {
+            reason = "JWT is not valid yet (nbf).";
+            return false;
+        }
+
+        var maxLifetimeMinutes = MaxTokenLifetimeMinutes(configuration);
+        if (exp - iat > maxLifetimeMinutes * 60L + ClockSkewSeconds)
+        {
+            reason = $"JWT lifetime exceeds the {maxLifetimeMinutes}-minute maximum.";
             return false;
         }
 

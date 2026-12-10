@@ -19,6 +19,9 @@ if (args.Length >= 1 && args[0].Equals("--hash-secret", StringComparison.Ordinal
         return 1;
     }
     Console.WriteLine(LRN.ReportsApi.Security.ApiSecretHasher.Hash(args[1]));
+    // stderr, so scripts capturing the hash from stdout are unaffected.
+    Console.Error.WriteLine(
+        $"Set the client's SecretExpiresUtc to {DateTime.UtcNow.AddDays(LRN.ReportsApi.Security.ExternalApiClientSecretPolicy.RotationDays):yyyy-MM-dd}T00:00:00Z (yearly rotation, HIPAA API-02).");
     return 0;
 }
 
@@ -51,6 +54,18 @@ if (ApplyKeyVault(builder.Configuration, builder.Configuration["KeyVault:Uri"]))
         "DenialWorkflowAuth:JwtSigningKey");
 }
 
+// HIPAA checklist CC-08: every SQL connection encrypted, certificate validated, no sa. Runs after
+// the vault is loaded and before anything reads a connection string. Encrypt is switched on in
+// memory; TrustServerCertificate=True and sa are reported (Warn) or stop startup (Enforce).
+var sqlConnectionFindings = SqlConnectionPolicy.Apply(builder.Configuration);
+if (SqlConnectionPolicy.IsEnforced(builder.Configuration) && sqlConnectionFindings.Any(f => !f.Corrected))
+{
+    throw new InvalidOperationException(
+        $"{SqlConnectionPolicy.ModeKey} is {SqlConnectionPolicy.Enforce} and {sqlConnectionFindings.Count(f => !f.Corrected)} connection string(s) break it: " +
+        string.Join(" | ", sqlConnectionFindings.Where(f => !f.Corrected).Select(f => $"{f.Key} ({f.Target}): {f.Problem}")) +
+        $" Fix the vault secrets, or set {SqlConnectionPolicy.ModeKey} to {SqlConnectionPolicy.Warn} while they are fixed.");
+}
+
 var apiFileLogSection = builder.Configuration.GetSection("Logging:File");
 try
 {
@@ -73,6 +88,22 @@ builder.Services.Configure<DenialWorkflowSupportOptions>(builder.Configuration.G
 builder.Services.Configure<DenialCodeMasterExportOptions>(builder.Configuration.GetSection("DenialCodeMasterExport"));
 builder.Services.AddScoped<IDenialWorkflowRepository, SqlDenialWorkflowRepository>();
 builder.Services.AddScoped<IDenialWorkflowService, DenialWorkflowService>();
+
+// HIPAA checklist API-04: one server-side answer to "may this caller act on this lab", applied to
+// every PHI route by a global filter (see AddControllers below).
+builder.Services.AddScoped<IUserLabLookup, DenialWorkflowUserLabLookup>();
+builder.Services.AddScoped<ILabAccess, LabAccess>();
+builder.Services.AddScoped<LRN.ReportsApi.Filters.RequireLabAccessFilter>();
+
+// HIPAA checklist API-07 / CC-17: PHI access audit to dbo.PhiAccessAudit (LRNMaster), written in
+// the background so a request never waits on it. Table: Database/LRN.ReportsApi/PhiAccessAudit_Setup.sql.
+builder.Services.Configure<PhiAccessAuditOptions>(builder.Configuration.GetSection(PhiAccessAuditOptions.Section));
+builder.Services.AddSingleton<SqlPhiAccessAuditWriter>();
+builder.Services.AddSingleton<IPhiAccessAuditWriter>(sp => sp.GetRequiredService<SqlPhiAccessAuditWriter>());
+builder.Services.AddHostedService(sp => sp.GetRequiredService<SqlPhiAccessAuditWriter>());
+
+// HIPAA checklist API-12: per-user and per-IP request limits; a tighter one on the token endpoint.
+builder.Services.AddLrnRateLimiting(builder.Configuration);
 builder.Services.AddScoped<IDenialCodeMasterRepository, SqlDenialCodeMasterRepository>();
 builder.Services.AddScoped<IDenialCodeMasterExcelService, DenialCodeMasterExcelService>();
 builder.Services.AddScoped<IDenialActionChangeVerificationRepository, SqlDenialActionChangeVerificationRepository>();
@@ -154,8 +185,25 @@ builder.Services.AddSingleton<IDenialWorkflowExportJobService, DenialWorkflowExp
 builder.Services.AddSingleton<IDenialMapperPushJobService, DenialMapperPushJobService>();
 builder.Services.AddSingleton<IDenialWorkflowUploadJobService, DenialWorkflowUploadJobService>();
 builder.Services.AddHttpClient();
-builder.Services.AddAuthorization();
-builder.Services.AddControllers();
+// HIPAA checklist API-03: the JWT gate below authenticates; this makes authorization declarative
+// as well. The fallback policy closes every endpoint to anonymous callers unless it is marked
+// [AllowAnonymous] - and ApiAccessPolicyTests checks those marks match the gate's allow-list.
+builder.Services
+    .AddAuthentication(LrnGateAuthenticationHandler.SchemeName)
+    .AddScheme<Microsoft.AspNetCore.Authentication.AuthenticationSchemeOptions, LrnGateAuthenticationHandler>(
+        LrnGateAuthenticationHandler.SchemeName, null);
+builder.Services.AddAuthorization(options =>
+{
+    options.FallbackPolicy = new Microsoft.AspNetCore.Authorization.AuthorizationPolicyBuilder()
+        .RequireAuthenticatedUser()
+        .Build();
+});
+builder.Services.AddProblemDetails();
+builder.Services.AddControllers(options =>
+{
+    // Global, scoped by route: covers an endpoint added tomorrow, not just the ones that remembered.
+    options.Filters.AddService<LRN.ReportsApi.Filters.RequireLabAccessFilter>();
+});
 builder.Services.AddResponseCompression(options =>
 {
     options.EnableForHttps = true;
@@ -183,30 +231,12 @@ static string SwaggerSchemaId(Type type)
     var args = string.Join("And", type.GetGenericArguments().Select(SwaggerSchemaId));
     return $"{type.Namespace}.{name}Of{args}".Replace('+', '.');
 }
-// Localhost origins are for local Vite/React debugging only. Allowing them in production
-// with AllowCredentials would let any process listening on a user's localhost call the API
-// with that user's credentials.
-var corsOrigins = new List<string>
-{
-    "https://www.lrnanalytics.com",
-    "https://lrnanalytics.com"
-};
-if (builder.Environment.IsDevelopment())
-{
-    corsOrigins.AddRange(new[]
-    {
-        "http://localhost:5173",
-        "https://localhost:5173",
-        "http://localhost:5174",
-        "https://localhost:5174",
-        "http://localhost:3000",
-        "https://localhost:3000"
-    });
-}
+// HIPAA checklist API-10: only the LRN Metrics / AR Workbench origin, never *. Localhost origins
+// (local Vite/React debugging) are added in Development only.
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("MetricsWeb", policy => policy
-        .WithOrigins(corsOrigins.ToArray())
+        .WithOrigins(ApiCors.Origins(builder.Environment.IsDevelopment()).ToArray())
         .AllowAnyHeader()
         .AllowAnyMethod()
         .AllowCredentials());
@@ -240,9 +270,35 @@ foreach (var lab in app.Configuration.GetSection("LabConfig:LabsID").GetChildren
         labId, lab["Name"], LRN.ReportsApi.Services.LabConnectionResolver.Describe(cs), source);
 }
 
+// CC-08 findings (keys and server/database only - never the connection string).
+foreach (var finding in sqlConnectionFindings)
+{
+    if (finding.Corrected)
+        app.Logger.LogInformation("SQL connection policy: {Key} ({Target}): {Problem}", finding.Key, finding.Target, finding.Problem);
+    else
+        app.Logger.LogWarning("SQL connection policy: {Key} ({Target}): {Problem}", finding.Key, finding.Target, finding.Problem);
+}
+
+// API-02: external client secrets with no rotation date, expired, or about to expire.
+foreach (var warning in ExternalApiClientSecretPolicy.Warnings(
+    app.Configuration.GetSection(ExternalApiClientOptions.Section).Get<ExternalApiClientOptions>() ?? new ExternalApiClientOptions(),
+    DateTime.UtcNow))
+{
+    app.Logger.LogWarning("{Warning}", warning);
+}
+
+// HIPAA checklist API-09: outside Development, an unhandled exception becomes a ProblemDetails body
+// with a correlation id - no stack trace, no SQL text. The full error is logged server-side with
+// row values scrubbed. (The JWT gate below has its own handler for the routes it guards.)
+if (!app.Environment.IsDevelopment())
+{
+    app.UseExceptionHandler(errorApp => errorApp.Run(context =>
+        ApiErrorHandling.WriteProblemAsync(context, app.Logger)));
+}
+
 app.Use(async (context, next) =>
 {
-    ApplySecurityHeaders(context, app.Environment.IsDevelopment());
+    SecurityHeaders.Apply(context, app.Environment.IsDevelopment());
     await next();
 });
 
@@ -253,42 +309,28 @@ if (!app.Environment.IsDevelopment())
 
 app.UseResponseCompression();
 app.UseCors("MetricsWeb");
+// API-11: Swagger UI and the OpenAPI document exist in Development only. Production
+// (web.config sets ASPNETCORE_ENVIRONMENT=Production) has no /swagger.
 if (app.Environment.IsDevelopment())
 {
     app.UseSwagger();
     app.UseSwaggerUI();
 }
 
-// Auth is required only for Denial Workflow API endpoints.
-// Do not block React static files, fonts, swagger, health, favicon, etc.
+// API-07: outside the gate, so refused (401/403) and failed (500) requests are audited too.
+app.UseMiddleware<PhiAccessAuditMiddleware>();
+
+// JWT gate. HIPAA checklist API-03: every /api path needs a valid token EXCEPT the short allow-list
+// in ApiAccessPolicy (token endpoint, health checks, client-logs). It used to be the other way round -
+// a list of protected prefixes - so a new route outside the list ran with no authentication at all.
+//
+// client-logs exists to capture client-side errors, including ones caused by auth being broken or
+// expired. Requiring a valid JWT there would reject the error report exactly when a session breaks.
 app.Use(async (context, next) =>
 {
     var path = context.Request.Path;
-    var isWorkflowApi = path.StartsWithSegments("/api/denialworkflow")
-        || path.StartsWithSegments("/api/denial-workflow")
-        || path.StartsWithSegments("/api/denial-dashboard")
-        || path.StartsWithSegments("/api/master-values")
-        || path.StartsWithSegments("/api/menu")
-        || path.StartsWithSegments("/api/analytics")
-        // Report Control Board landing page. Must be listed here: anything not matched below runs
-        // with no authentication at all, and this endpoint exposes every lab's run status.
-        || path.StartsWithSegments("/api/report-board")
-        // AR Workbench. Returns claim and patient data, so it must stay behind the JWT gate.
-        || path.StartsWithSegments("/api/ar-workbench")
-        // User invitation email + sent-mail log (LRN Metrics Admin > Users). Holds user email data.
-        || path.StartsWithSegments("/api/user-mail");
 
-    // client-logs exists to capture client-side errors, including ones caused by auth being
-    // broken or expired. Requiring a valid JWT here creates a chicken-and-egg failure: exactly
-    // when a user's session breaks (the case most worth reporting), the error report itself gets
-    // rejected with 401, and the client silently retries reporting on every subsequent error.
-    if (!isWorkflowApi
-        || path.StartsWithSegments("/api/denialworkflow/health")
-        || path.StartsWithSegments("/api/denial-workflow/health")
-        || path.StartsWithSegments("/api/denial-dashboard/health")
-        || path.StartsWithSegments("/api/ar-workbench/health")
-        || path.StartsWithSegments("/api/denialworkflow/client-logs")
-        || path.StartsWithSegments("/api/denial-workflow/client-logs"))
+    if (!ApiAccessPolicy.RequiresAuthentication(path))
     {
         await next();
         return;
@@ -300,14 +342,12 @@ app.Use(async (context, next) =>
     {
         var importKey = configuration["DenialWorkflowAuth:ImportApiKey"] ?? string.Empty;
         var suppliedImportKey = context.Request.Headers["X-LRN-Workflow-Key"].ToString();
-        var isImportEndpoint = path.StartsWithSegments("/api/denialworkflow/import")
-            || path.StartsWithSegments("/api/denial-workflow/import");
+        var isImportEndpoint = ApiAccessPolicy.IsImportKeyPath(path);
         // The two payer-mapper resolve APIs are deliberately public for external integrations
         // (no JWT). They run under a marked "public" identity with no roles - PayerMappingController
         // recognizes the LRNPublicResolve authentication type for exactly these two actions, so the
         // carve-out grants nothing else under /api/master-values.
-        var isPublicResolveEndpoint = path.StartsWithSegments("/api/master-values/payer-mapper/resolve-lab-payer")
-            || path.StartsWithSegments("/api/master-values/payer-mapper/resolve-payer-policy");
+        var isPublicResolveEndpoint = ApiAccessPolicy.IsPublicResolve(path);
 
         // Constant-time comparison so response timing cannot be used to guess the key.
         var importKeyMatches = !string.IsNullOrWhiteSpace(importKey)
@@ -335,11 +375,14 @@ app.Use(async (context, next) =>
         }
         else
         {
+            // API-01 / API-09: the precise reason (expected issuer, audience, lifetime) is for the
+            // server log. Outside Development the caller only learns that the token was refused.
+            app.Logger.LogInformation("JWT refused for {Method} {Path} from {Ip}: {Reason}",
+                context.Request.Method, path.Value, context.Connection.RemoteIpAddress?.ToString() ?? "unknown", authFailureReason);
             context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-            await context.Response.WriteAsJsonAsync(new
-            {
-                message = "Unauthorized. Login through LRN Metrics and open the workflow again.", reason = authFailureReason
-            });
+            await context.Response.WriteAsJsonAsync(app.Environment.IsDevelopment()
+                ? new { message = "Unauthorized. Login through LRN Metrics and open the workflow again.", reason = authFailureReason }
+                : new { message = "Unauthorized. Login through LRN Metrics and open the workflow again.", reason = "Token missing, invalid or expired." });
             return;
         }
     }
@@ -393,9 +436,10 @@ app.Use(async (context, next) =>
     }
 });
 
+app.UseRateLimiter();
 app.UseAuthorization();
-app.MapGet("/", () => Results.Ok("LRN.ReportsApi running"));
-app.MapGet("/health", () => Results.Ok("LRN.ReportsApi running"));
+app.MapGet("/", () => Results.Ok("LRN.ReportsApi running")).AllowAnonymous();
+app.MapGet("/health", () => Results.Ok("LRN.ReportsApi running")).AllowAnonymous();
 app.MapControllers();
 app.Run();
 return 0;
@@ -462,19 +506,3 @@ static void RequireVaultSecrets(IConfiguration configuration, params string[] re
         $"run from local settings instead. Values stored as vault TAGS are not secrets and are never loaded.");
 }
 
-static void ApplySecurityHeaders(HttpContext context, bool isDevelopment)
-{
-    var headers = context.Response.Headers;
-    headers["X-Content-Type-Options"] = "nosniff";
-    headers["X-Frame-Options"] = "DENY";
-    headers["Referrer-Policy"] = "no-referrer";
-    headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=()";
-    headers["Content-Security-Policy"] = isDevelopment
-        ? "default-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self' http://localhost:* https://localhost:* ws://localhost:* wss://localhost:* http://127.0.0.1:* https://127.0.0.1:* ws://127.0.0.1:* wss://127.0.0.1:*"
-        : "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
-
-    if (context.Request.IsHttps)
-    {
-        headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains";
-    }
-}

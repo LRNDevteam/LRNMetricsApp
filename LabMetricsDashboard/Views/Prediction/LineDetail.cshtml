@@ -48,7 +48,7 @@
             <label class="fw-semibold me-1 mb-0" for="lineLabSelect">Lab:</label>
             <select id="lineLabSelect" name="lab"
                     class="form-select form-select-sm" style="min-width:220px"
-                    data-lab-selector onchange="this.form.submit()">
+                    data-lab-selector data-autosubmit>
                 @foreach (var lab in Model.AvailableLabs)
                 {
                     if (lab == Model.SelectedLab) { <option value="@lab" selected="selected">@lab</option> }

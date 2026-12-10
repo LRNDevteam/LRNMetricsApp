@@ -22,6 +22,7 @@ public sealed class DenialDashboardController : ControllerBase
     }
 
     [HttpGet("health")]
+    [Microsoft.AspNetCore.Authorization.AllowAnonymous]
     public IActionResult Health() => Ok("LRN.ReportsApi DenialDashboard running");
 
     [HttpGet("labs")]

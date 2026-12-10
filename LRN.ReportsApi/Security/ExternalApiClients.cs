@@ -15,7 +15,7 @@ public sealed class ExternalApiClientOptions
 {
     public const string Section = "ExternalApiClients";
 
-    /// <summary>Token lifetime. Kept short — these tokens are cheap to re-mint.</summary>
+    /// <summary>Token lifetime in minutes, held to 15-60 (ExternalApiClientSecretPolicy).</summary>
     public int TokenMinutes { get; set; } = 60;
 
     /// <summary>Consecutive failures for one client id before it is locked out.</summary>
@@ -50,6 +50,51 @@ public sealed class ExternalApiClient
     public List<ExternalApiClientLab> Labs { get; set; } = new();
 
     public bool Enabled { get; set; } = true;
+
+    /// <summary>
+    /// When the secret must have been rotated (UTC). Past it the token endpoint refuses the secret.
+    /// Set it to one year after the secret is issued (HIPAA checklist API-02). Null = no expiry,
+    /// which is reported at startup.
+    /// </summary>
+    public DateTime? SecretExpiresUtc { get; set; }
+}
+
+/// <summary>
+/// Rotation and token-lifetime rules for external API clients (HIPAA checklist API-01 / API-02).
+/// </summary>
+public static class ExternalApiClientSecretPolicy
+{
+    public const int MinTokenMinutes = 15;
+    public const int MaxTokenMinutes = 60;
+    public const int WarnDaysBeforeExpiry = 30;
+    public const int RotationDays = 365;
+
+    public static int TokenLifetimeMinutes(int configured) => Math.Clamp(configured, MinTokenMinutes, MaxTokenMinutes);
+
+    public static bool IsExpired(ExternalApiClient client, DateTime utcNow) =>
+        client.SecretExpiresUtc is { } expires && DateTime.SpecifyKind(expires, DateTimeKind.Utc) <= utcNow;
+
+    /// <summary>One startup warning per enabled client whose secret has no expiry, has expired, or expires soon.</summary>
+    public static IReadOnlyList<string> Warnings(ExternalApiClientOptions options, DateTime utcNow)
+    {
+        var warnings = new List<string>();
+        foreach (var client in options.Clients.Where(c => c.Enabled && !string.IsNullOrWhiteSpace(c.ClientId)))
+        {
+            if (client.SecretExpiresUtc is not { } expires)
+            {
+                warnings.Add($"External API client '{client.ClientId}' has no SecretExpiresUtc. Rotate its secret yearly and set SecretExpiresUtc to the rotation date.");
+                continue;
+            }
+
+            expires = DateTime.SpecifyKind(expires, DateTimeKind.Utc);
+            if (expires <= utcNow)
+                warnings.Add($"External API client '{client.ClientId}' secret expired on {expires:yyyy-MM-dd}; its token requests are refused until it is rotated.");
+            else if (expires <= utcNow.AddDays(WarnDaysBeforeExpiry))
+                warnings.Add($"External API client '{client.ClientId}' secret expires on {expires:yyyy-MM-dd}. Rotate it before then.");
+        }
+
+        return warnings;
+    }
 }
 
 public sealed class ExternalApiClientLab

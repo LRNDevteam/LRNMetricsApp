@@ -14,7 +14,7 @@
         </div>
         <div class="d-flex gap-2">
             <a class="btn btn-success btn-sm" href="@ExportUrl(active)"><i class="bi bi-file-earmark-excel me-1"></i>Export Excel</a>
-            <button type="button" class="btn btn-outline-primary btn-sm" onclick="toggleWorkflowFilters()">Show / Hide Filters</button>
+            <button type="button" class="btn btn-outline-primary btn-sm" id="toggleWorkflowFiltersBtn">Show / Hide Filters</button>
         </div>
     </div>
 
@@ -309,6 +309,8 @@ function toggleWorkflowFilters() {
     if (!panel) return;
     panel.style.display = panel.style.display === 'none' ? '' : 'none';
 }
+// CSP: wired here instead of an inline onclick.
+document.getElementById('toggleWorkflowFiltersBtn')?.addEventListener('click', toggleWorkflowFilters);
 
 
 document.addEventListener('DOMContentLoaded', function () {

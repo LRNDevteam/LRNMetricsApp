@@ -361,7 +361,7 @@ else
             var denialClass = lab.DenialRate < 10 ? "low" : lab.DenialRate < 25 ? "medium" : "high";
             var tabId = $"lab{labIdx}";
             <div class="cpt-lab-card" id="@tabId">
-                <div class="cpt-lab-header" onclick="toggleLabCard('@tabId')">
+                <div class="cpt-lab-header" data-toggle-lab="@tabId">
                     <div class="cpt-lab-badge">@initials</div>
                     <div class="cpt-lab-info">
                         <div class="cpt-lab-name">@lab.DisplayName</div>
@@ -407,31 +407,31 @@ else
 
                     @* Tabs *@
                     <div class="cpt-tab-nav">
-                        <button class="cpt-tab-btn active" onclick="showTab('@tabId','panels',this)">
+                        <button type="button" class="cpt-tab-btn active" data-lab-tab="@tabId" data-tab="panels">
                             <i class="bi bi-grid-3x3-gap me-1"></i>Panel Usage
                         </button>
                         @if (lab.DenialCodes.Count > 0)
                         {
-                            <button class="cpt-tab-btn" onclick="showTab('@tabId','denials',this)">
+                            <button type="button" class="cpt-tab-btn" data-lab-tab="@tabId" data-tab="denials">
                                 <i class="bi bi-x-octagon me-1"></i>Denial Codes
                                 <span class="badge bg-danger ms-1" style="font-size:.65rem;">@lab.DenialCodes.Count</span>
                             </button>
                         }
                         @if (lab.ClaimLevel.Count > 0)
                         {
-                            <button class="cpt-tab-btn" onclick="showTab('@tabId','claimlevel',this)">
+                            <button type="button" class="cpt-tab-btn" data-lab-tab="@tabId" data-tab="claimlevel">
                                 <i class="bi bi-file-earmark-text me-1"></i>Claim Level
                             </button>
                         }
                         @if (lab.Payers.Count > 0)
                         {
-                            <button class="cpt-tab-btn" onclick="showTab('@tabId','payers',this)">
+                            <button type="button" class="cpt-tab-btn" data-lab-tab="@tabId" data-tab="payers">
                                 <i class="bi bi-bank me-1"></i>Payers
                             </button>
                         }
                         @if (lab.MonthlyTrend.Count > 0)
                         {
-                            <button class="cpt-tab-btn" onclick="showTab('@tabId','trend',this)">
+                            <button type="button" class="cpt-tab-btn" data-lab-tab="@tabId" data-tab="trend">
                                 <i class="bi bi-bar-chart me-1"></i>Trend
                             </button>
                         }
@@ -615,24 +615,10 @@ else
                         var labTrendClaimed = System.Text.Json.JsonSerializer.Serialize(lab.MonthlyTrend.Select(t => (double)t.ClaimedUnits).ToArray());
                         var labTrendDenied  = System.Text.Json.JsonSerializer.Serialize(lab.MonthlyTrend.Select(t => (double)t.DeniedUnits).ToArray());
                         <div class="cpt-tab-pane" id="@(tabId)-trend">
-                            <canvas id="labTrend_@tabId" height="100"></canvas>
-                            <script>
-                            (function(){
-                                var ctx = document.getElementById('labTrend_@tabId');
-                                if(!ctx) return;
-                                new Chart(ctx.getContext('2d'),{
-                                    type:'bar',
-                                    data:{
-                                        labels: @Html.Raw(labTrendLabels),
-                                        datasets:[
-                                            { label:'Claimed', data:@Html.Raw(labTrendClaimed), backgroundColor:'rgba(46,125,50,.75)', borderRadius:4 },
-                                            { label:'Denied',  data:@Html.Raw(labTrendDenied),  backgroundColor:'rgba(198,40,40,.7)',  borderRadius:4 }
-                                        ]
-                                    },
-                                    options:{ responsive:true, plugins:{ legend:{ position:'top' } }, scales:{ x:{ stacked:false }, y:{ beginAtZero:true, title:{ display:true, text:'Units' } } } }
-                                });
-                            })();
-                            </script>
+                            @* Data rides on the canvas; the chart is drawn by the nonce'd script in the
+                               Scripts section (CSP: no inline script without a nonce). *@
+                            <canvas id="labTrend_@tabId" height="100" class="cpt-lab-trend"
+                                    data-labels="@labTrendLabels" data-claimed="@labTrendClaimed" data-denied="@labTrendDenied"></canvas>
                         </div>
                     }
 
@@ -653,8 +639,32 @@ else
 
 @* ── Scripts ──────────────────────────────────────────────────────────────── *@
 @section Scripts {
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
-<script>
+@* Chart.js comes from the layout (~/lib/chart.js/chart.umd.js). The jsDelivr copy that was
+   here is blocked by the site's CSP (script-src 'self'), and is not needed. *@
+<script nonce='@Context.Items["CspNonce"]'>
+// ── Per-lab trend charts (data in data-* attributes on each canvas) ────────
+document.querySelectorAll('canvas.cpt-lab-trend').forEach(function (ctx) {
+    new Chart(ctx.getContext('2d'), {
+        type: 'bar',
+        data: {
+            labels: JSON.parse(ctx.dataset.labels || '[]'),
+            datasets: [
+                { label: 'Claimed', data: JSON.parse(ctx.dataset.claimed || '[]'), backgroundColor: 'rgba(46,125,50,.75)', borderRadius: 4 },
+                { label: 'Denied',  data: JSON.parse(ctx.dataset.denied || '[]'),  backgroundColor: 'rgba(198,40,40,.7)',  borderRadius: 4 }
+            ]
+        },
+        options: { responsive: true, plugins: { legend: { position: 'top' } }, scales: { x: { stacked: false }, y: { beginAtZero: true, title: { display: true, text: 'Units' } } } }
+    });
+});
+
+// ── Click handling without inline onclick (CSP) ─────────────────────────────
+document.addEventListener('click', function (e) {
+    var tabBtn = e.target.closest('[data-lab-tab]');
+    if (tabBtn) { showTab(tabBtn.dataset.labTab, tabBtn.dataset.tab, tabBtn); return; }
+    var header = e.target.closest('[data-toggle-lab]');
+    if (header) toggleLabCard(header.dataset.toggleLab);
+});
+
 // ── Aggregated trend chart ─────────────────────────────────────────────────
 (function () {
     var canvas = document.getElementById('cptTrendChart');

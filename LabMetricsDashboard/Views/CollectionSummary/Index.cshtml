@@ -1905,7 +1905,7 @@ tr.cs-ag-open .cs-ag-chevron { transform: rotate(90deg); }
 })();
 </script>
 
-<script>
+<script nonce='@Context.Items["CspNonce"]'>
 (function () {
     var form = document.getElementById('csRptFilterForm');
     var overlay = document.getElementById('csTabLoading');
@@ -1972,14 +1972,19 @@ tr.cs-ag-open .cs-ag-chevron { transform: rotate(90deg); }
      * Required for drilldown / toggle scripts inside lazy-loaded tab partials
      * (e.g. Status Summary expand-collapse, Weekly Claim Volume toggles).
      */
+    // CSP: the partial was rendered with another request's nonce, so its scripts would be
+    // blocked. Re-stamp each re-created script with this page's nonce.
+    // Read it from the running script (not via Razor: HTML-encoding turns '+' into &#x2B;).
+    var pageNonce = (document.currentScript && document.currentScript.nonce) || '';
     function setHtmlAndRunScripts(container, html) {
         container.innerHTML = html;
         container.querySelectorAll('script').forEach(function (oldScript) {
             var s = document.createElement('script');
-            // Copy all attributes (type, src, etc.)
+            // Copy all attributes (type, src, etc.) except the stale nonce
             Array.prototype.forEach.call(oldScript.attributes, function (attr) {
-                s.setAttribute(attr.name, attr.value);
+                if (attr.name.toLowerCase() !== 'nonce') s.setAttribute(attr.name, attr.value);
             });
+            s.setAttribute('nonce', pageNonce);
             s.textContent = oldScript.textContent;
             oldScript.parentNode.replaceChild(s, oldScript);
         });

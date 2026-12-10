@@ -45,6 +45,33 @@ public sealed class RevenueAnalysisDeleteTests : IDisposable
         Assert.Equal(b, Assert.Single(service.ListForLab("Cove")).Token);
     }
 
+    [Fact]
+    public void Old_dashboards_are_kept_and_listed()
+    {
+        var service = new RevenueAnalysisService(null!, new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["RevenueAnalysis:OutputFolder"] = _folder })
+            .Build(), NullLogger<RevenueAnalysisService>.Instance);
+        var old = DateTime.UtcNow.AddDays(-30);
+        var tokens = Enumerable.Range(0, 12).Select(i => i.ToString("x").PadLeft(32, 'c')).ToList();
+        foreach (var token in tokens)
+        {
+            var meta = Meta(token);
+            meta.GeneratedOnUtc = old;
+            foreach (var (path, text) in new[] { (Path.Combine(_folder, token + ".json"), JsonSerializer.Serialize(meta)),
+                                                (Path.Combine(_folder, token + ".html.gz"), "x") })
+            {
+                File.WriteAllText(path, text);
+                File.SetLastWriteTimeUtc(path, old);
+            }
+        }
+
+        typeof(RevenueAnalysisService).GetMethod("RemoveDeletedPages",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(service, null);
+
+        Assert.Equal(12, service.ListForLab("Cove").Count);   // no age or count limit
+        Assert.All(tokens, t => Assert.NotNull(service.GetFilePath(t)));
+    }
+
     [Theory]
     [InlineData("Builder", "Lab User", true)]     // their own
     [InlineData("other", "Lab User", false)]

@@ -1171,7 +1171,9 @@ else
     }
 
     // Store the current page's nonce for reuse in AJAX-loaded scripts
-    var pageNonce = '@Context.Items["CspNonce"]';
+    // Read from the running script, not via Razor: HTML-encoding turns '+' into &#x2B;
+    // inside a JS string, which broke the nonce on roughly 1 in 3 page loads.
+    var pageNonce = (document.currentScript && document.currentScript.nonce) || '';
 
     function getFilterParams() {
         var form = document.getElementById('csFilterForm');

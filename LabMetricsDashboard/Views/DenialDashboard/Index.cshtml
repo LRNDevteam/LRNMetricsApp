@@ -924,7 +924,7 @@
                         <input type="hidden" name="DenialCode" value="@Model.Filters.DenialCode" />
                         <label class="btn btn-sm btn-outline-secondary rounded-pill px-3 mb-0" title="Re-upload a Denial Insight export with edited Observations / Responsible Person / Discussion Date / ETA">
                             <i class="bi bi-upload me-1"></i> Upload Denial Insight
-                            <input type="file" name="insightExcel" accept=".xlsx,.xlsm" hidden onchange="this.form.submit()" />
+                            <input type="file" name="insightExcel" accept=".xlsx,.xlsm" hidden data-autosubmit />
                         </label>
                     </form>
                 }

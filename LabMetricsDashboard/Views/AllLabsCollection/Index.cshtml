@@ -183,7 +183,7 @@
 </div>
 
 @section Scripts {
-<script>
+<script nonce='@Context.Items["CspNonce"]'>
 (function () {
     var btn     = document.getElementById('allLabsExportBtn');
     var overlay = document.getElementById('csExportOverlay');
