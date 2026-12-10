@@ -2592,7 +2592,7 @@ public static partial class SelfTests
             "Write-Off Reason,Billing Note,Additional Claim Info (Box 19),Total Charges,Insurance Paid,Patient Paid," +
             "Write Off,Balance Due,Carrier Balance,Patient Responsibility,Allowed Amount,Payment %";
         const string claimTail = ",Time to Pay,Bill Status,Fully Paid #,Fully Paid $,Adjucticated #,Adjucticated $," +
-                                 "30 Bucket #,30 Bucket $,60 Bucket #,60 Bucket $,Claim Status";
+                                 "30 Bucket #,30 Bucket $,60 Bucket #,60 Bucket $,Claim Status,Billing Team Status";
 
         var claimHeader = shared.Replace("{TF}", "").Replace("{LLCPT}", "") + claimTail;
         var lineHeader = shared.Replace("{TF}", "T/F,").Replace("{LLCPT}", "Line Level CPT,");
@@ -2611,7 +2611,7 @@ public static partial class SelfTests
             ["Posted Date"] = "09/08/2026", ["Denial Code"] = "CO-16", ["Updated Denial Code"] = "CO-197",
             ["Diagnosis Codes"] = "F33.1", ["Total Charges"] = "660", ["Insurance Paid"] = "173.89", ["Patient Paid"] = "0",
             ["Write Off"] = "486.11", ["Balance Due"] = "12", ["Carrier Balance"] = "5", ["Patient Responsibility"] = "7",
-            ["Allowed Amount"] = "173.89", ["Claim Status"] = "Fully Paid",
+            ["Allowed Amount"] = "173.89", ["Claim Status"] = "Fully Paid", ["Billing Team Status"] = "Appeal Sent",
         };
 
         string Row(string header) => string.Join(",", header.Split(',').Select(h => values.TryGetValue(h, out var v) ? v : ""));
@@ -2673,6 +2673,7 @@ public static partial class SelfTests
             }
 
             Check("PNC claim: Claim Status is ClaimStatus", Val(claimOut, "ClaimStatus") == "Fully Paid", Val(claimOut, "ClaimStatus"));
+            Check("PNC claim: Billing Team Status is appended", Val(claimOut, "Billing Team Status") == "Appeal Sent", Val(claimOut, "Billing Team Status"));
             Check("PNC claim: Aging fills Aging DOS", Val(claimOut, "Aging DOS") == "120+", Val(claimOut, "Aging DOS"));
             Check("PNC claim: CPT summary source is Claim Level CPT",
                 Val(claimOut, "CPT Code X Units X Modifier Orginal") == "80307*1", Val(claimOut, "CPT Code X Units X Modifier Orginal"));

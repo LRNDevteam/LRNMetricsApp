@@ -529,6 +529,12 @@ body{background:var(--mist);}
 /* Pediatric-only analyses: lab claims carry no new-patient, E/M office-visit or well-child codes. */
 .panel:has(#kpi-np), .panel:has(#chart-np-mix), #insights-np,
 .grid-2:has(#chart-cpt-em), .panel:has(#chart-prov-em), .panel:has(#prov-code-table){display:none!important;}
+/* A lab whose Payer Type is blank / Unknown on every claim: no payer-type breakdown anywhere. */
+html.no-payer-type .panel:has(#chart-overview-fc), html.no-payer-type .panel:has(#chart-payer-fcc),
+html.no-payer-type .panel:has(#group-table), html.no-payer-type .panel:has(#chart-denial-fcc),
+html.no-payer-type .dfp-field:has(#dimf-igroup), html.no-payer-type .sd-filter-field:has(#sd-f-igroup),
+html.no-payer-type .pt-col{display:none!important;}
+html.no-payer-type :is(.grid-2,.grid-2-even):has(#chart-overview-fc, #chart-payer-fcc, #chart-denial-fcc){grid-template-columns:1fr;}
 </style>
 <script>
 
@@ -915,7 +921,7 @@ body{background:var(--mist);}
         <table class="data-table" id="payer-table">
           <thead><tr>
             <th class="left" data-key="payer">Payer</th>
-            <th class="left" data-key="group">Payer Type</th>
+            <th class="left pt-col" data-key="group">Payer Type</th>
             <th data-key="claims">Claims</th>
             <th data-key="billed">Billed</th>
             <th data-key="ins_paid">Ins. Payments</th>
@@ -1973,6 +1979,13 @@ const GRID = '#EEF2F3';
 const RAW = JSON.parse(document.getElementById('data-blob').textContent);
 const N = RAW.ticket.length;
 const g = (k,i) => RAW[k].d[RAW[k].i[i]];
+/* Blank / placeholder names ("Unknown", "(No payer)", "NULL", "N/A", …) are not a real payer or payer
+   type: they are left out of every payer and payer-type breakdown. A lab with no real payer type on any
+   claim shows no payer-type breakdown at all. */
+const UNKNOWN_NAME = /^\(?\s*(unknown(\s*payer(\s*type)?)?|null|none|n\/?a|blank|not\s*available|no\s*payer(\s*type)?|-+)?\s*\)?$/i;
+const isKnownName = v => !UNKNOWN_NAME.test(String(v==null ? '' : v).trim());
+const HAS_PAYER_TYPE = RAW.igroup.d.some(isKnownName);
+if (!HAS_PAYER_TYPE) document.documentElement.classList.add('no-payer-type');
 /* Financial amounts are read through FIN. Normally FIN is the claim-level totals; in Posted Date
    mode with a date range it holds only the CPT lines posted inside that range. */
 const RAW_FIN = {ch:RAW.ch, tp:RAW.tp, ip:RAW.ip, pp:RAW.pp, adj:RAW.adj, pb:RAW.pb, ib:RAW.ib};
@@ -2187,7 +2200,9 @@ function computeAll(idx, mode){
   const payers=new Set(), otypes=new Set(), groups=new Set();
   idx.forEach(i=>{
     const d = RAW.dos[i]; if (d<dmin) dmin=d; if (d>dmax) dmax=d;
-    payers.add(g('payer',i)); otypes.add(g('otype',i)); groups.add(g('igroup',i));
+    if (isKnownName(g('payer',i))) payers.add(g('payer',i));
+    otypes.add(g('otype',i));
+    if (isKnownName(g('igroup',i))) groups.add(g('igroup',i));
     if (!ZERO[i]){
       const f = RAW.ffd[i]; if (f!=null && f>=d && f-d<=365) fileLag.push(f-d);
       const p = RAW.ppd[i]; if (p!=null && p>=d && FIN.ip[i]>0 && p-d<=730) payLag.push(p-d);
@@ -2208,12 +2223,15 @@ function computeAll(idx, mode){
     const out=[]; groupBy(idx, keyFn).forEach((arr,name)=>{ const s = summarize(arr); s.name = name; out.push(s); });
     return out.sort((a,b)=>b.claims-a.claims);
   };
-  const financial_class = simpleGroup(i=>g('igroup',i));
+  // Payer type: only real types (no Unknown / blank slice); empty for a lab with no payer type.
+  const financial_class = simpleGroup(i=>g('igroup',i)).filter(s=>isKnownName(s.name));
 
+  // Payers: the claims with no payer name are not a payer, so they get no row of their own.
   const payerList = [];
   groupBy(idx, i=>g('payer',i)).forEach((arr,name)=>{
+    if (!isKnownName(name)) return;
     const s = summarize(arr); s.payer = name; s.name = name;
-    s.group = topKey(arr, i=>g('igroup',i));
+    s.group = topKey(arr, i=>{ const t = g('igroup',i); return isKnownName(t) ? t : ''; });
     payerList.push(s);
   });
   payerList.sort((a,b)=>b.claims-a.claims);
@@ -2273,7 +2291,7 @@ function computeDenial(idx, mode){
     noncoll: d.filter(i=>g('cs',i)===CS.noncoll).length,
     unique_codes: new Set(d.map(i=>g('dcode',i)).filter(Boolean)).size,
 
-    payers_with_denials: new Set(d.map(i=>g('payer',i))).size,
+    payers_with_denials: new Set(d.map(i=>g('payer',i)).filter(isKnownName)).size,
   };
   // The bars count every denied claim; the rate line counts Fully Denied and Partially Denied only.
   const dTrendRow = (m, arr) => { const dn = arr.filter(i=>DEN[i]), fpd = arr.filter(i=>RAW.fpd[i]).length;
@@ -2304,17 +2322,18 @@ function computeDenial(idx, mode){
   groupBy(d, i=>g('ar',i)).forEach((arr,name)=>by_ar.push({name, value:arr.length, billed:sum(arr,'ch')}));
   by_ar.sort((a,b)=>b.value-a.value);
   const by_group = [];
-  groupBy(d, i=>g('igroup',i)).forEach((arr,name)=>by_group.push({name, value:arr.length}));
+  groupBy(d, i=>g('igroup',i)).forEach((arr,name)=>{ if (isKnownName(name)) by_group.push({name, value:arr.length}); });
   by_group.sort((a,b)=>b.value-a.value);
   // payer × denial classification matrix
   const payer_cat = [];
   groupBy(d, i=>g('payer',i)).forEach((arr,payer)=>{
+    if (!isKnownName(payer)) return;
     const cats = {};
     groupByDenCat(arr).forEach((a2,cat)=>{ cats[cat] = {claims:a2.length, billed:sum(a2,'ch'), ib:sum(a2,'ib')}; });
     payer_cat.push({payer, total:arr.length, billed:sum(arr,'ch'), ib:sum(arr,'ib'), cats});
   });
   payer_cat.sort((a,b)=>b.total-a.total);
-  return {overview, trend, by_category, by_code, by_payer: dim(i=>g('payer',i)), by_otype: dim(i=>g('otype',i)), by_ar, by_group, payer_cat};
+  return {overview, trend, by_category, by_code, by_payer: dim(i=>g('payer',i)).filter(p=>isKnownName(p.name)), by_otype: dim(i=>g('otype',i)), by_ar, by_group, payer_cat};
 }
 
 /* ================================================================
@@ -2509,7 +2528,7 @@ function buildOverview(){
 
   const monthSpan = o.claims ? (()=>{ const a=new Date(o.dmin*DAY), b=new Date(o.dmax*DAY); return (b.getUTCFullYear()-a.getUTCFullYear())*12 + (b.getUTCMonth()-a.getUTCMonth()) + 1; })() : 0;
   const snap = [
-    {l:'Payers Billed', v:fmtInt(o.unique_payers), s:`Across ${fmtInt(o.unique_groups)} payer types`},
+    {l:'Payers Billed', v:fmtInt(o.unique_payers), s: HAS_PAYER_TYPE ? `Across ${fmtInt(o.unique_groups)} payer types` : 'Distinct payers on claims'},
     {l:'Panels', v:fmtInt(o.unique_otypes), s:'Distinct panels on claims'},
     {l:'Adjudicated Rate', v:fmtPct(o.adjudicated_pct), s:'All claims except Non Responded AR and $0 Billed Charges, ÷ total claims'},
     {l:'Referring Providers', v:fmtInt(new Set(SCOPE.map(i=>g('rprov',i))).size), s:'Referring providers with claims in this selection'},
@@ -2576,12 +2595,15 @@ function buildTrends(){
   const exclNote = settledIdx.length ? ' · excl. claims billed in the last 90 days' : '';
   const avgVol = avg(monthlySummaries(avgIdx, GF.mode), d=>d.claims);
   const billedMonths = monthlySummaries(avgIdx, 'filed');
-  const ov = DATA.overview;
+  // Avg Fully Paid Rate (logic v1.11, Trends L6): Sum(Insurance Payments) / Count(unique claims) where
+  // Claim Status = Fully Paid, leaving out claims billed in the last 90 days.
+  const fpIdx = avgIdx.filter(i=>RAW.fp[i]);
+  const fpPaid = fpIdx.reduce((s,i)=>s+FIN.ip[i],0);
 
   document.getElementById('kpi-trends').innerHTML = [
     kpiCard({label:'Avg. Monthly Volume', value:fmtInt(avgVol), sub:`Claims per month by ${modeLbl}${exclNote}`, icon:'pulse', badge:'ink'}),
     kpiCard({label:'Peak Month', value:monthLabel(peak.month), sub:`${fmtInt(peak.claims)} claims · ${fmtMoneyFull(peak.billed)} billed`, icon:'clock', badge:'teal'}),
-    kpiCard({label:'Avg. Fully-Paid Rate', value:fmtMoneyFull(ov.fully_paid ? ov.fp_ins_paid/ov.fully_paid : 0), sub:`Insurance payment per Fully Paid claim · ${fmtInt(ov.fully_paid)} claims (${fmtPct(ov.fully_paid_pct)})`, icon:'check', badge:'teal'}),
+    kpiCard({label:'Avg. Fully-Paid Rate', value:fmtMoneyFull(fpIdx.length ? fpPaid/fpIdx.length : 0), sub:`Insurance payments ÷ Fully Paid claims · ${fmtMoneyFull(fpPaid)} on ${fmtInt(fpIdx.length)} claims (${fmtPct(avgIdx.length ? fpIdx.length/avgIdx.length : 0)})${exclNote}`, icon:'check', badge:'teal'}),
     kpiCard({label:'Avg. Monthly Payments', value:fmtMoneyFull(avg(billedMonths, d=>d.claims ? d.ins_paid/d.claims : 0)), sub:`Insurance payment per claim, averaged by billed month · ${fmtMoneyFull(avg(billedMonths, d=>d.ins_paid))} a month in total${exclNote}`, icon:'money', badge:'amber'}),
   ].join('');
 
@@ -2713,7 +2735,7 @@ function buildPayer(){
   const best = byNcr[0] || {payer:'—', fully_paid_pct:0, claims:0}, worst = byNcr[byNcr.length-1] || {payer:'—', fully_paid_pct:0, claims:0};
 
   document.getElementById('kpi-payer').innerHTML = [
-    kpiCard({label:'Payers Billed', value:fmtInt(o.unique_payers), sub:`Across ${fmtInt(o.unique_groups)} payer types`, icon:'building', badge:'ink'}),
+    kpiCard({label:'Payers Billed', value:fmtInt(o.unique_payers), sub: HAS_PAYER_TYPE ? `Across ${fmtInt(o.unique_groups)} payer types` : 'Distinct payers on claims', icon:'building', badge:'ink'}),
     kpiCard({label:'Top-5 Payer Concentration', value:fmtPct(conc), sub:'Share of billed charges from the largest 5 payers', icon:'pulse', badge:'amber', barPct:conc, barColor:'var(--amber)'}),
     kpiCard({label:'Highest Fully-Paid Rate', value:esc(best.payer), valueClass:'kpi-text', sub:`${fmtPct(best.fully_paid_pct)} fully paid · ${fmtInt(best.claims)} claims`, icon:'check', badge:'teal'}),
     kpiCard({label:'Lowest Fully-Paid Rate', value:esc(worst.payer), valueClass:'kpi-text', sub:`${fmtPct(worst.fully_paid_pct)} fully paid · ${fmtInt(worst.claims)} claims`, icon:'alert', badge:'coral'}),
@@ -2800,7 +2822,7 @@ function buildPayer(){
     onRender:(rows)=>{
       document.getElementById('payer-tbody').innerHTML = rows.map(p=>`<tr>
         <td class="left"><span class="rank-chip">${rank.get(p.payer)}</span>${esc(p.payer)}</td>
-        <td class="left">${esc(p.group)}</td>
+        <td class="left pt-col">${p.group ? esc(p.group) : '<span style="color:var(--slate-light)">—</span>'}</td>
         <td class="num">${fmtInt(p.claims)}</td><td class="num">${fmtMoneyFull(p.billed)}</td><td class="num">${fmtMoneyFull(p.ins_paid)}</td>
         <td>${pctBarCell(p.fully_paid_pct, p.fully_paid_pct>=avgFp?'var(--teal)':'var(--coral)')}</td>
         <td>${pctBarCell(p.adjudicated_pct,'var(--amber)')}</td>
@@ -3501,10 +3523,14 @@ function buildCpt(){
   const usePost = GF.mode==='post' && (GF.from || GF.to);
   const byCode = new Map(C.cpts.map(c=>[c.code,c]));
   const g2211 = byCode.get('G2211');
+  // Avg Payment per Unit (logic v1.11, CPT Analysis H37): Sum(Insurance Payment) / Sum(Units) {CPT Code} —
+  // each code's own payment per unit (the directory's Avg Paid / Unit), averaged over the codes with units.
+  const unitCodes = C.cpts.filter(c=>c.units>0);
+  const cptPerUnit = unitCodes.length ? unitCodes.reduce((s,c)=>s+c.ip/c.units,0)/unitCodes.length : 0;
   document.getElementById('kpi-cpt').innerHTML = [
     kpiCard({label:'CPT Codes Billed', value:fmtInt(C.cpts.length), sub:`${fmtInt(t.lines)} billed lines · ${fmtInt(t.units)} units`, icon:'claims', badge:'ink'}),
     kpiCard({label:'Paid %', value:fmtPct(t.paid_pct), sub:`${fmtInt(t.paidVisits)} of ${fmtInt(t.visits)} claims have a paid line · ${fmtMoneyFull(t.tp)} paid on ${fmtMoneyFull(t.ch)} charged`, icon:'check', badge:'teal', barPct:t.paid_pct}),
-    kpiCard({label:'Avg Payment per Unit', value:fmtMoneyFull(t.per_unit), sub:`Insurance payments across all ${fmtInt(t.units)} billed units`, icon:'money', badge:'amber'}),
+    kpiCard({label:'Avg Payment per Unit', value:fmtMoneyFull(cptPerUnit), sub:`Sum(Insurance Payment) ÷ Sum(Units) for each CPT code, averaged across ${fmtInt(unitCodes.length)} codes`, icon:'money', badge:'amber'}),
     kpiCard({label:'Zero-Paid Lines', value:fmtInt(t.zero), sub:`Claims with no insurance payment (${fmtPct(t.zero_pct)}) · ${fmtMoneyFull(t.zeroCh)} in charges adjusted off`, icon:'alert', badge:'coral', barPct:t.zero_pct, barColor:'var(--coral)'}),
   ].join('');
 

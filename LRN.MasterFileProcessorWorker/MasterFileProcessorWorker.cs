@@ -1755,11 +1755,10 @@ message: $"imported; ModeMedian='{modeMedianOutPath}'; {outputUploadResult.Summa
 				runRow.Notes = $"Saved LineLevel='{lineOutPath}', ClaimLevel='{claimOutPath}', ModeMedian='{modeMedianOutPath}'. OutputUpload={outputUploadResult.Summary}."; await _processLog.CompleteRunAsync(runCtx, runRow, ct);
 				await NotifyCompletedAsync(
 							lab,
-							claimOutPath,
-							lineOutPath,
-							outputUploadResult.ClaimFile,
-							outputUploadResult.LineFile,
-							modeMedianPublishResult,
+							runCtx.RunId,
+							weekFolder,
+							limsMaster.LimsRows,
+							bulkOutcomes,
 							ct);
 			}
 			catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -1979,72 +1978,57 @@ message: $"imported; ModeMedian='{modeMedianOutPath}'; {outputUploadResult.Summa
 		await TrySendTeamNotificationAsync(title, string.Join(Environment.NewLine + Environment.NewLine, parts), ct);
 	}
 
+	/// <summary>
+	/// Teams message for a finished lab run. The run loads the LIMS master and the line/claim level
+	/// data into the lab's master tables (no files are handed out), so the card says which tables
+	/// were copied for which week under which Run ID.
+	/// </summary>
 	private async Task NotifyCompletedAsync(
-	LabFileMap lab,
-	string claimOutPath,
-	string lineOutPath,
-	SharePointPublishedFile? claimPublishedFile,
-	SharePointPublishedFile? linePublishedFile,
-	ModeMedianReportPublisher.ModeMedianPublishResult? modeMedianPublishResult,
-	CancellationToken ct)
+		LabFileMap lab,
+		string runId,
+		string weekFolder,
+		long? limsRows,
+		IReadOnlyList<LineClaimImportOutcome> bulkOutcomes,
+		CancellationToken ct)
 	{
 		var title = "LRN : Master File Processor";
 
-		var claimDownloadPath = ResolveNotificationUrl(claimPublishedFile, claimOutPath);
-		var lineDownloadPath = ResolveNotificationUrl(linePublishedFile, lineOutPath);
+		var lims = limsRows.HasValue
+			? $"✅ LIMS Master: copied ({limsRows.Value:N0} rows)"
+			: "⚠️ LIMS Master: not copied";
+		var claim = DescribeLoad("Claim Level", FileTypes.ClaimLevel, bulkOutcomes);
+		var line = DescribeLoad("Line Level", FileTypes.LineLevel, bulkOutcomes);
 
-		var medianDownloadPath = ResolvePublishedDownloadPath(
-			modeMedianPublishResult?.MedianSharePointStatus,
-			modeMedianPublishResult?.MedianLocalPath);
+		var allCopied = limsRows.HasValue
+			&& bulkOutcomes.All(o => o.Succeeded && !o.Skipped);
 
-		var modeDownloadPath = ResolvePublishedDownloadPath(
-			modeMedianPublishResult?.ModeSharePointStatus,
-			modeMedianPublishResult?.ModeLocalPath);
+		var headline = allCopied
+			? $"🟢 {lab.LabName}: LIMS master, claim level and line level data copied to master."
+			: $"🟡 {lab.LabName}: master copy finished with items needing attention.";
 
 		var lines = new List<string>
-	{
-		$"🟢 Files generated for the {lab.LabName} lab.",
-		"Please download the files from the links below:",
-		BuildDownloadLine("Claim Level", Path.GetFileName(claimOutPath), claimDownloadPath),
-		BuildDownloadLine("Line Level", Path.GetFileName(lineOutPath), lineDownloadPath)
-	};
-
-		if (!string.IsNullOrWhiteSpace(modeMedianPublishResult?.MedianLocalPath))
-			lines.Add(BuildDownloadLine("Median", Path.GetFileName(modeMedianPublishResult.MedianLocalPath), medianDownloadPath));
-
-		if (!string.IsNullOrWhiteSpace(modeMedianPublishResult?.ModeLocalPath))
-			lines.Add(BuildDownloadLine("Mode", Path.GetFileName(modeMedianPublishResult.ModeLocalPath), modeDownloadPath));
+		{
+			headline,
+			$"📅 Week: {weekFolder}",
+			$"🆔 Run ID: {runId}",
+			lims,
+			claim,
+			line
+		};
 
 		await TrySendTeamNotificationAsync(title, string.Join(Environment.NewLine + Environment.NewLine, lines), ct);
 	}
 
-	private static string ResolveNotificationUrl(SharePointPublishedFile? publishedFile, string fallbackLocalPath)
+	private static string DescribeLoad(string label, string fileType, IReadOnlyList<LineClaimImportOutcome> outcomes)
 	{
-		if (!string.IsNullOrWhiteSpace(publishedFile?.NotificationUrl))
-			return publishedFile.NotificationUrl!;
-
-		return fallbackLocalPath;
-	}
-
-	private static string BuildDownloadLine(string label, string fileName, string downloadPath)
-	{
-		if (Uri.TryCreate(downloadPath, UriKind.Absolute, out _))
-			return $"📄 {label}: [{fileName}]({downloadPath})";
-
-		return $"📄 {label}: {fileName}{Environment.NewLine}Path: {downloadPath}";
-	}
-
-	private static string ResolvePublishedDownloadPath(string? sharePointStatus, string? fallbackLocalPath)
-	{
-		const string uploadedUrlPrefix = "UPLOADED_URL -> ";
-
-		if (!string.IsNullOrWhiteSpace(sharePointStatus) &&
-			sharePointStatus.StartsWith(uploadedUrlPrefix, StringComparison.OrdinalIgnoreCase))
-		{
-			return sharePointStatus.Substring(uploadedUrlPrefix.Length).Trim();
-		}
-
-		return fallbackLocalPath ?? string.Empty;
+		var o = outcomes.FirstOrDefault(x => string.Equals(x.FileType, fileType, StringComparison.OrdinalIgnoreCase));
+		if (o is null)
+			return $"⚠️ {label}: not copied";
+		if (!o.Succeeded)
+			return $"❌ {label}: failed";
+		if (o.Skipped)
+			return $"⏭️ {label}: skipped";
+		return $"✅ {label}: copied ({o.RowsCopied:N0} rows)";
 	}
 
 	private static string CombineNotificationPath(string folderOrPath, string fileName)

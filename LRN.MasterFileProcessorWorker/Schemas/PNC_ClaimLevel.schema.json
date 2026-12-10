@@ -20,7 +20,8 @@
 		"'Aging' is the DOS aging bucket and feeds the COMMON 'Aging DOS' column.",
 		"'Write Off' is InsuranceAdjustments and 'Patient Responsibility' is PatientBalance (V1.21); the",
 		"COMMON TotalPayments / TotalAdjustments / Total Balance are calculated.",
-		"'Status' is the billing system's claim status and is kept raw; ClaimStatus is 'Claim Status'."
+		"'Status' is the billing system's claim status and is kept raw; ClaimStatus is 'Claim Status'.",
+		"'Billing Team Status' (V1.23, claim level only) has no COMMON column and is appended raw."
 	],
 	"Columns": [
 		{ "Name": "Source", "Required": false, "DataType": "string" },
@@ -99,6 +100,7 @@
 		{ "Name": "30 Bucket $", "Required": false, "DataType": "decimal" },
 		{ "Name": "60 Bucket #", "Required": false, "DataType": "string" },
 		{ "Name": "60 Bucket $", "Required": false, "DataType": "decimal" },
-		{ "Name": "Claim Status", "Aliases": [ "ClaimStatus" ], "Required": true, "DataType": "string" }
+		{ "Name": "Claim Status", "Aliases": [ "ClaimStatus" ], "Required": true, "DataType": "string" },
+		{ "Name": "Billing Team Status", "Required": false, "DataType": "string" }
 	]
 }
