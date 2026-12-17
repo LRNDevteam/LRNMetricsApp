@@ -25,6 +25,12 @@ public static class SnapshotContentTypes
 
     /// <summary>A gzip-compressed JSON file (LRN.SnapshotGenerator's page-model display copy).</summary>
     public const string GzipJson = "application/gzip";
+
+    /// <summary>A gzip-compressed HTML page (LRN.SnapshotGenerator's weekly Revenue Analysis build).</summary>
+    public const string GzipHtml = "application/gzip";
+
+    /// <summary>A plain JSON file (LRN.SnapshotGenerator's weekly Revenue Analysis AI Key Insights).</summary>
+    public const string Json = "application/json";
 }
 
 /// <summary>Builds the configured <see cref="ISnapshotStore"/> on first use, so a disabled feature never touches storage.</summary>

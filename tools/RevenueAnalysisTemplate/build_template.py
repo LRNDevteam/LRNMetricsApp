@@ -21,6 +21,13 @@ Run it again whenever the report team ships a new version of the dashboard:
 
 Every replacement is asserted, so a changed source fails loudly instead of producing a
 half-converted template.
+
+OUT OF DATE (2026-12): the checked-in template has been edited by hand since this script last
+ran, and it is now the source of truth. Running this script would drop those edits, among them
+the weekly build's AI Key Insights (#ai-insights-blob / __LRN_AI_INSIGHTS__, the AI-aware
+renderInsights, the .ai-* styles and window.__raReady). Before using it on a new client file,
+diff its output against the checked-in template and carry the hand edits across.
+See docs/dashboard/Revenue_Analysis_Weekly_Build_and_AI_Insights_Spec.md.
 """
 import base64
 import os

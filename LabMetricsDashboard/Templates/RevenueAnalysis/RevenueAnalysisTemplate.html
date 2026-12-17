@@ -349,6 +349,23 @@ table.data-table tbody tr:last-child td{border-bottom:none;}
 .insight-item.coral .insight-dot{background:var(--coral);box-shadow:0 0 0 3px var(--coral-light);}
 .insight-item b{color:var(--ink);font-weight:700;}
 @media(max-width:900px){.insights-list{grid-template-columns:1fr;}}
+/* AI Key Insights (LRN weekly build) */
+.ai-badge{font-size:10px;font-weight:700;letter-spacing:.04em;color:#fff;background:var(--teal-dark);border-radius:6px;padding:2px 6px;}
+.ai-headline{font-size:13.5px;line-height:1.55;color:var(--ink);font-weight:600;margin:0 0 14px;}
+.ai-group{margin-bottom:14px;}
+.ai-group h4{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--slate-light);margin:0 0 8px;font-weight:700;}
+.insights-list.ai-one-col{grid-template-columns:1fr;}
+.ai-src{font-size:11.5px;color:var(--slate-light);margin-top:2px;}
+.ai-action{font-size:12px;margin-top:4px;color:var(--ink-2);}
+.ai-action>span:first-child{font-weight:700;color:var(--teal-dark);}
+.ai-ranked{margin:0;padding-left:18px;font-size:12.5px;line-height:1.55;color:var(--ink-2);}
+.ai-ranked li{margin-bottom:6px;}
+.ai-more{margin:6px 0 0;font-size:12.5px;color:var(--ink-2);}
+.ai-more summary{cursor:pointer;font-weight:600;color:var(--teal-dark);}
+.ai-sections{margin:8px 0 0;padding-left:18px;line-height:1.55;}
+.ai-sections li{margin-bottom:8px;}
+.ai-foot{font-size:11px;color:var(--slate-light);margin-top:12px;border-top:1px dashed var(--border);padding-top:8px;}
+.ai-note{font-size:11.5px;color:var(--slate-light);margin-top:10px;}
 .callout li{margin-bottom:4px;}
 .callout li:last-child{margin-bottom:0;}
 
@@ -1730,6 +1747,7 @@ html.no-payer-type :is(.grid-2,.grid-2-even):has(#chart-overview-fc, #chart-paye
 <script id="data-blob" type="application/json">__LRN_DATA_BLOB__</script>
 <script id="line-blob" type="application/json">__LRN_LINE_BLOB__</script>
 <script id="lineexport-blob" type="text/plain">__LRN_LINEEXPORT_BLOB__</script>
+<script id="ai-insights-blob" type="application/json">__LRN_AI_INSIGHTS__</script>
 <script>
 /* ====================== LRN · __LRN_LAB_NAME__ Dashboard ====================== */
 
@@ -1905,18 +1923,94 @@ function renderWaterfall({billed, paid, ins_paid, pt_paid, adjustments, patient_
 /* ================================================================
    KEY INSIGHTS PANEL
 ================================================================ */
+const INSIGHTS_ICON = '<div class="ico"><svg viewBox="0 0 24 24" fill="none"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.5.36.8.94.8 1.56V16h5.4v-.54c0-.62.3-1.2.8-1.56A6 6 0 0 0 12 3z" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>';
+
+/* AI Key Insights (LRN weekly build): written into #ai-insights-blob when the page is built, one entry per page_id
+   (docs/dashboard/Revenue Dashboard.md, Section 7). They describe the whole week as built, so they are shown only
+   while no date or dimension filter is applied; otherwise the page's own insights are shown, with a note.
+   Empty blob (custom builds, or no AI insights this week): the page's own insights, as always. */
+const AI_INSIGHTS = (()=>{
+  try {
+    const el = document.getElementById('ai-insights-blob');
+    const t = el ? el.textContent.trim() : '';
+    if (!t || t.charAt(0) !== '{') return null;   // empty slot (or an unfilled template): no AI insights
+    const v = JSON.parse(t);
+    return v && Array.isArray(v.pages) ? v : null;
+  } catch(e){ console.error('AI insights unreadable', e); return null; }
+})();
+const AI_PAGE_OF = {'insights-overview':'overview','insights-trends':'trends','insights-payer':'payer','insights-service':'service',
+                    'insights-claimstatus':'claimstatus','insights-denial':'denial','insights-cpt':'cpt'};
+function aiPageId(containerId){
+  if (containerId==='insights-prov') return (typeof PROV_DIM!=='undefined' && PROV_DIM==='rend') ? 'provider_referring' : 'provider_clinic';
+  return AI_PAGE_OF[containerId] || null;
+}
+/* The page's AI entry, unless the build recorded it as anything but ok (it fell back to these insights). */
+function aiPageEntry(pageId){
+  if (!AI_INSIGHTS || !pageId) return null;
+  const status = AI_INSIGHTS.manifest && AI_INSIGHTS.manifest.pages ? AI_INSIGHTS.manifest.pages[pageId] : undefined;
+  if (status !== undefined && status !== 'ok') return null;
+  return AI_INSIGHTS.pages.find(p => p && p.page_id === pageId) || null;
+}
+const aiList = v => Array.isArray(v) ? v.filter(Boolean) : [];
+const aiFig = (...vals) => vals.filter(v => v!=null && String(v).trim()!=='').map(v => `<b>${esc(v)}</b>`).join(' · ');
+
+function renderAiInsights(page, pageId){
+  const m = AI_INSIGHTS.manifest || {};
+  const actionsFor = id => aiList(page.actions).filter(a => a.blocker_id === id);
+  const drivers = aiList(page.revenue_drivers).map(d =>
+    `<li class="insight-item"><span class="insight-dot"></span><span>${esc(d.text)}${d.figure ? ' — ' + aiFig(d.figure) : ''}</span></li>`).join('');
+  const blockers = aiList(page.revenue_blockers).map(b => {
+    const where = [b.where_blocked, b.concentrated_in ? 'concentrated in ' + b.concentrated_in : ''].filter(Boolean).map(esc).join('; ');
+    const acts = actionsFor(b.id).map(a => `<div class="ai-action"><span>Action:</span> ${esc(a.action)}${a.trigger_signal ? ` <span class="ai-src">(${esc(a.trigger_signal)})</span>` : ''}</div>`).join('');
+    return `<li class="insight-item coral"><span class="insight-dot"></span><span>${esc(b.blocker)}${aiFig(b.amount, b.claims) ? ' — ' + aiFig(b.amount, b.claims) : ''}`
+         + `${where ? `<div class="ai-src">${where}</div>` : ''}${acts}</span></li>`;
+  }).join('');
+  const sections = aiList(page.sections).filter(s => s.insight).map(s => {
+    const trend = s.trend && s.trend.summary && s.trend.direction !== 'not_applicable' ? `<div class="ai-src">Trend: ${esc(s.trend.summary)}</div>` : '';
+    return `<li><b>${esc(s.section_label || s.title || '')}</b>${s.title && s.section_label ? ' · ' + esc(s.title) : ''}<div>${esc(s.insight)}</div>${trend}</li>`;
+  }).join('');
+  const notes = aiList(page.data_notes).map(n => `<li>${esc(n)}</li>`).join('');
+  let summary = '';
+  const acct = pageId === 'overview' ? AI_INSIGHTS.account_summary : null;
+  if (acct && aiList(acct.top_blockers).length){
+    summary = `<div class="ai-group"><h4>Across the dashboard: largest blockers</h4><ol class="ai-ranked">${
+      aiList(acct.top_blockers).map(t => `<li>${esc(t.blocker)}${aiFig(t.amount, t.claims) ? ' — ' + aiFig(t.amount, t.claims) : ''}`
+        + `${t.concentrated_in ? `<div class="ai-src">Concentrated in ${esc(t.concentrated_in)}</div>` : ''}`
+        + `${t.action ? `<div class="ai-action"><span>Action:</span> ${esc(t.action)}</div>` : ''}</li>`).join('')}</ol></div>`;
+  }
+  const when = m.generated_utc ? new Date(m.generated_utc) : null;
+  return `
+    <div class="insights-head">${INSIGHTS_ICON}<h3>Key Insights</h3><span class="ai-badge">AI</span>
+      <div class="hint">What this week's numbers are telling us</div></div>
+    ${page.headline ? `<p class="ai-headline">${esc(page.headline)}</p>` : ''}
+    ${drivers ? `<div class="ai-group"><h4>What is driving revenue</h4><ul class="insights-list">${drivers}</ul></div>` : ''}
+    ${blockers ? `<div class="ai-group"><h4>Where revenue is blocked, and what to do</h4><ul class="insights-list ai-one-col">${blockers}</ul></div>` : ''}
+    ${summary}
+    ${sections ? `<details class="ai-more"><summary>Chart by chart</summary><ul class="ai-sections">${sections}</ul></details>` : ''}
+    ${notes ? `<details class="ai-more"><summary>Data notes</summary><ul class="ai-sections">${notes}</ul></details>` : ''}
+    <div class="ai-foot">AI-generated from this week's dashboard figures${m.model ? ' · ' + esc(m.model) : ''}${when && !isNaN(when) ? ' · ' + esc(when.toLocaleDateString()) : ''}.
+      Every figure was checked against the page before it was published. Applies to the whole week with no filters applied.</div>`;
+}
+
 function renderInsights(containerId, items){
   const el = document.getElementById(containerId);
   if (!el) return;
+  const pageId = aiPageId(containerId);
+  const ai = aiPageEntry(pageId);
+  if (ai && !filtersActive()){
+    try { el.innerHTML = renderAiInsights(ai, pageId); return; }
+    catch(e){ console.error('AI insights for ' + pageId + ' could not be shown', e); }
+  }
   el.innerHTML = `
     <div class="insights-head">
-      <div class="ico"><svg viewBox="0 0 24 24" fill="none"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.5.36.8.94.8 1.56V16h5.4v-.54c0-.62.3-1.2.8-1.56A6 6 0 0 0 12 3z" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+      ${INSIGHTS_ICON}
       <h3>Key Insights</h3>
       <div class="hint">What the numbers on this page are telling us</div>
     </div>
     <ul class="insights-list">
       ${items.filter(Boolean).map(it=>`<li class="insight-item ${it.type||''}"><span class="insight-dot"></span><span>${it.html}</span></li>`).join('')}
-    </ul>`;
+    </ul>
+    ${ai ? '<div class="ai-note">AI Key Insights describe the whole week. Clear the date and dashboard filters to see them.</div>' : ''}`;
 }
 
 function sdViewLink(spec, title){
@@ -4365,6 +4459,8 @@ rebuild();
   const fromHash = () => { const p = (location.hash||'').slice(1); if (p && PAGE_META[p] && document.getElementById('sec-'+p)) goPage(p); };
   fromHash(); window.addEventListener('hashchange', fromHash);
 })();
+// Every page is built: the weekly job's headless browser waits for this before reading the pages.
+window.__raReady = true;
 
 </script>
 </body>

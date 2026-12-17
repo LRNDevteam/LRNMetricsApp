@@ -20,6 +20,12 @@ public interface IMasterDataSnapshotRepository
     /// Null when LRNMaster has no snapshot tables yet.
     /// </summary>
     Task<IReadOnlyList<ReportSnapshotWeekRow>?> GetReportWeeksAsync(int weeks, CancellationToken ct);
+
+    /// <summary>
+    /// The weekly Revenue Analysis pages LRN.SnapshotGenerator built (REVENUEANALYSIS / Page): each lab's newest
+    /// <paramref name="weeks"/> weeks, the latest run of each week only. Null when LRNMaster has no snapshot tables yet.
+    /// </summary>
+    Task<IReadOnlyList<RevenueAnalysisWeeklyRow>?> GetRevenueAnalysisWeeksAsync(int weeks, CancellationToken ct);
 }
 
 /// <summary>
@@ -250,6 +256,65 @@ N'@Weeks int', @Weeks = @Weeks;";
         return order;
     }
 
+    public async Task<IReadOnlyList<RevenueAnalysisWeeklyRow>?> GetRevenueAnalysisWeeksAsync(int weeks, CancellationToken ct)
+    {
+        // The latest run of a week only (a re-run replaces it); then each lab's newest @Weeks weeks.
+        const string sql = @"
+IF OBJECT_ID(N'dbo.ReportSnapshotRun', N'U') IS NULL OR OBJECT_ID(N'dbo.ReportSnapshotFile', N'U') IS NULL
+BEGIN
+    SELECT CAST(0 AS bit) AS Installed;
+    RETURN;
+END;
+SELECT CAST(1 AS bit) AS Installed;
+EXEC sp_executesql N'
+WITH runs AS (
+    SELECT r.SnapshotRunId, r.LabId, r.LabName, r.RunId, r.WeekFolder, r.SnapshotDate,
+           ROW_NUMBER() OVER (PARTITION BY r.LabId, LTRIM(RTRIM(r.WeekFolder)) ORDER BY r.CreatedOn DESC, r.SnapshotRunId DESC) AS RunRank
+    FROM dbo.ReportSnapshotRun r),
+pages AS (
+    SELECT runs.*, f.SnapshotFileId, f.SizeBytes, f.SchemaJson, f.CreatedOn AS BuiltOn,
+           ROW_NUMBER() OVER (PARTITION BY runs.LabId ORDER BY runs.SnapshotDate DESC, runs.WeekFolder DESC) AS WeekRank
+    FROM runs
+    JOIN dbo.ReportSnapshotFile f ON f.SnapshotRunId = runs.SnapshotRunId
+                                 AND f.ReportCode = @Code AND f.ResultSetName = @Set
+    WHERE runs.RunRank = 1)
+SELECT SnapshotFileId, SnapshotRunId, LabId, LabName, RunId, WeekFolder, SnapshotDate, SizeBytes, SchemaJson, BuiltOn
+FROM pages
+WHERE WeekRank <= @Weeks
+ORDER BY LabName, SnapshotDate DESC;',
+N'@Weeks int, @Code varchar(50), @Set nvarchar(100)', @Weeks = @Weeks, @Code = @Code, @Set = @Set;";
+
+        await using var conn = new SqlConnection(_connectionString);
+        await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 60 };
+        cmd.Parameters.Add("@Weeks", SqlDbType.Int).Value = Math.Max(1, weeks);
+        cmd.Parameters.Add("@Code", SqlDbType.VarChar, 50).Value = RevenueAnalysis.RevenueAnalysisWeeklyInfo.ReportCode;
+        cmd.Parameters.Add("@Set", SqlDbType.NVarChar, 100).Value = RevenueAnalysis.RevenueAnalysisWeeklyInfo.PageResultSet;
+        await conn.OpenAsync(ct);
+        await using var r = await cmd.ExecuteReaderAsync(ct);
+
+        if (!await r.ReadAsync(ct) || !r.GetBoolean(0)) return null;
+        await r.NextResultAsync(ct);
+
+        var rows = new List<RevenueAnalysisWeeklyRow>();
+        while (await r.ReadAsync(ct))
+        {
+            rows.Add(new RevenueAnalysisWeeklyRow
+            {
+                SnapshotFileId = r.GetInt64(0),
+                SnapshotRunId = r.GetInt64(1),
+                LabId = r.GetInt32(2),
+                LabName = r.GetString(3),
+                RunId = r.GetString(4),
+                WeekFolder = r.GetString(5).Trim(),
+                SnapshotDate = r.GetDateTime(6),
+                SizeBytes = r.GetInt64(7),
+                Info = RevenueAnalysis.RevenueAnalysisWeeklyInfo.Parse(r.GetString(8)),
+                BuiltOn = r.GetDateTime(9),
+            });
+        }
+        return rows;
+    }
+
     /// <summary>ResultSetName of LRN.SnapshotGenerator's display copy of a report (the page's view model as JSON).</summary>
     public const string PageModelResultSet = "PageModel";
 
@@ -291,6 +356,23 @@ N'@Weeks int', @Weeks = @Weeks;";
             return null;
         }
     }
+}
+
+/// <summary>One weekly Revenue Analysis page in the snapshot index.</summary>
+public sealed class RevenueAnalysisWeeklyRow
+{
+    public long SnapshotFileId { get; set; }
+    public long SnapshotRunId { get; set; }
+    public int LabId { get; set; }
+    public string LabName { get; set; } = "";
+    public string RunId { get; set; } = "";
+    public string WeekFolder { get; set; } = "";
+    public DateTime SnapshotDate { get; set; }
+    public long SizeBytes { get; set; }
+    public DateTime BuiltOn { get; set; }
+
+    /// <summary>The build's details (claims, DOS range, warnings, AI insights); null when the entry is unreadable.</summary>
+    public RevenueAnalysis.RevenueAnalysisWeeklyInfo? Info { get; set; }
 }
 
 public sealed class MasterDataSnapshotRunRow

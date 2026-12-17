@@ -9,6 +9,8 @@
   "LabId": 25,
   "LabKey": "VariantX",
   "Enabled": false,
+  // Weekly Revenue Analysis page from the master data snapshot (RevenueAnalysisWeekly). AiInsights: its AI Key Insights each week (also needs RevenueAnalysisWeekly:AiInsights:Enabled).
+  "RevenueAnalysis": { "Enabled": false, "AiInsights": false },
   "Reports": {
     "ExecutiveSummary":  { "Enabled": true, "TrackerReportName": "Executive Summary" },
     "LisSummary":        { "Enabled": true, "TrackerReportName": "LIS Summary" },

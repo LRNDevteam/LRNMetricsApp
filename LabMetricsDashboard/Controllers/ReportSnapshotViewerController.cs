@@ -418,6 +418,14 @@ public sealed class ReportSnapshotViewerController : Controller
         var file = await _index.GetFileAsync(id, ct);
         if (file is null) return CanView ? Unavailable("This snapshot file is no longer in the index. It may have been removed by retention or replaced by a re-run.") : Forbid();
         if (file.IsPageModel) return RedirectToAction(nameof(Report), new { id });
+        // The weekly Revenue Analysis page (LRN.SnapshotGenerator) is gzip HTML, not Parquet: open it as the dashboard.
+        if (string.Equals(file.ReportCode, LabMetricsDashboard.Services.RevenueAnalysis.RevenueAnalysisWeeklyInfo.ReportCode, StringComparison.OrdinalIgnoreCase))
+            return Redirect(Url.Content($"~/RevenueAnalysis/Weekly/{id}"));
+        // Its AI Key Insights record and the page figures sent to the model (JSON, not Parquet): snapshot admins only.
+        if (string.Equals(file.ReportCode, LabMetricsDashboard.Services.RevenueAnalysis.RevenueAnalysisWeeklyInfo.InsightsReportCode, StringComparison.OrdinalIgnoreCase))
+            return CanView
+                ? Unavailable("This is the week's Revenue Analysis AI Key Insights record (JSON), not a data table. The insights are shown at the bottom of each page of that week's Revenue Analysis dashboard.", file)
+                : Forbid();
         // The lab's own Line Level / Claim Level / LIMS data (Report Snapshots); every other Parquet file, the
         // report sections, stays with the snapshot admins.
         if (!CanView && !(IsMasterData(file) && CanViewLab(User, _labConfig, file.LabId, file.LabName))) return Forbid();

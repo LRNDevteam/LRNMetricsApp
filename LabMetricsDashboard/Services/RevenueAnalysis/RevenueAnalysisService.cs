@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Data;
 using System.Diagnostics;
-using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
 using LabMetricsDashboard.Services.ReportSnapshots;
@@ -118,73 +117,70 @@ public sealed class RevenueAnalysisService : IRevenueAnalysisService
                 var sp = scope.ServiceProvider;
 
                 job.Message = "Loading denial and fee-schedule masters…";
-                var (denials, nonCollectible, cptDesc, masterWarnings) = await LoadMastersAsync(sp, ct);
+                var masters = await RevenueAnalysisMasters.LoadAsync(
+                    sp.GetService<IDenialCategoryMasterRepository>(), sp.GetService<IFeeScheduleRepository>(), _logger, ct);
 
-                var data = new RevenueAnalysisDataset(request.DosFrom, request.DosTo, MaxClaims);
-                data.Warnings.AddRange(masterWarnings);
                 string sourceLabel, sourceShort;
+                Func<RevenueAnalysisDataset, Action<string>, CancellationToken, Task> fill;
 
                 if (request.Source == RevenueAnalysisSourceKind.Live)
                 {
                     if (string.IsNullOrWhiteSpace(request.ConnectionString))
                         throw new InvalidOperationException("No database connection is configured for this lab.");
-                    job.Message = "Reading Claim Level data from the lab database…";
-                    await ReadLiveAsync(request.ConnectionString, "ClaimLevelData", RaColumns.ClaimLevel, request.DosFrom, request.DosTo, 0,
-                        data.BeginClaims, data.AddClaim, ct);
-                    job.Message = $"Reading Line Level data for {data.Claims.Count:N0} claims…";
-                    // Lines are matched to claims by ClaimID; the SQL window is widened a month each way so a
-                    // line dated a little apart from its claim is still read.
-                    await ReadLiveAsync(request.ConnectionString, "LineLevelData", RaColumns.LineLevel, request.DosFrom, request.DosTo, 31,
-                        data.BeginLines, data.AddLine, ct);
+                    var connection = request.ConnectionString;
+                    fill = async (data, report, cancel) =>
+                    {
+                        report("Reading Claim Level data from the lab database…");
+                        await ReadLiveAsync(connection, "ClaimLevelData", RaColumns.ClaimLevel, request.DosFrom, request.DosTo, 0,
+                            data.BeginClaims, data.AddClaim, cancel);
+                        report($"Reading Line Level data for {data.Claims.Count:N0} claims…");
+                        // Lines are matched to claims by ClaimID; the SQL window is widened a month each way so a
+                        // line dated a little apart from its claim is still read.
+                        await ReadLiveAsync(connection, "LineLevelData", RaColumns.LineLevel, request.DosFrom, request.DosTo, 31,
+                            data.BeginLines, data.AddLine, cancel);
+                    };
                     sourceLabel = "Live lab database — Claim & Line Level masters";
                     sourceShort = "Live lab database";
                 }
                 else
                 {
                     var (claimBytes, lineBytes, label, shortLabel) = await LoadSnapshotFilesAsync(sp, request, job, ct);
-                    job.Message = "Reading the Claim Level snapshot…";
-                    await ParquetTableReader.ReadAllRowsAsync(claimBytes, RaColumns.ClaimLevel, data.BeginClaims, data.AddClaim, ct);
-                    claimBytes = [];
-                    job.Message = $"Reading the Line Level snapshot for {data.Claims.Count:N0} claims…";
-                    await ParquetTableReader.ReadAllRowsAsync(lineBytes, RaColumns.LineLevel, data.BeginLines, data.AddLine, ct);
+                    fill = async (data, report, cancel) =>
+                    {
+                        report("Reading the Claim Level snapshot…");
+                        await ParquetTableReader.ReadAllRowsAsync(claimBytes, RaColumns.ClaimLevel, data.BeginClaims, data.AddClaim, cancel);
+                        claimBytes = [];   // let the Claim Level file go before the larger Line Level read
+                        report($"Reading the Line Level snapshot for {data.Claims.Count:N0} claims…");
+                        await ParquetTableReader.ReadAllRowsAsync(lineBytes, RaColumns.LineLevel, data.BeginLines, data.AddLine, cancel);
+                    };
                     sourceLabel = label;
                     sourceShort = shortLabel;
                 }
 
-                if (data.Claims.Count == 0)
-                    throw new InvalidOperationException("No claims fall in this date-of-service window for this source.");
+                var input = new RevenueAnalysisBuildInput
+                {
+                    LabDisplayName = request.LabDisplayName,
+                    SourceLabel = sourceLabel,
+                    SourceShort = sourceShort,
+                    AsOf = DateTime.Today,
+                    DosFrom = request.DosFrom,
+                    DosTo = request.DosTo,
+                    MaxClaims = MaxClaims,
+                    Masters = masters,
+                };
 
-                job.Message = $"Writing the dashboard ({data.Claims.Count:N0} claims, {data.Lines.Count:N0} lines)…";
                 var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
                 var finalPath = HtmlPath(token);
                 tempPath = finalPath + ".tmp";
 
-                var ctx = new RevenueAnalysisWriteContext
-                {
-                    LabName = request.LabDisplayName,
-                    SourceLabel = sourceLabel,
-                    SourceShort = sourceShort,
-                    FileTag = FileTag(request.LabDisplayName),
-                    GeneratedOn = DateTime.Today,
-                    DenialMaster = denials,
-                    NonCollectible = nonCollectible,
-                    CptDescriptions = cptDesc,
-                };
-
-                long uncompressed;
+                RevenueAnalysisBuildResult built;
                 await using (var file = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16, useAsync: true))
                 {
-                    await using (var gz = new GZipStream(file, CompressionLevel.Optimal, leaveOpen: true))
-                    await using (var counter = new CountingStream(gz))
-                    {
-                        await RevenueAnalysisHtmlWriter.WriteAsync(counter, data, ctx, ct);
-                        uncompressed = counter.BytesWritten;
-                    }
+                    built = await RevenueAnalysisBuilder.BuildAsync(input, fill, file, m => job.Message = m, ct);
                 }
                 File.Move(tempPath, finalPath, overwrite: true);
                 tempPath = null;
 
-                var dosDays = data.Claims.Where(c => c.Dos is not null).Select(c => c.Dos!.Value).ToList();
                 var meta = new RevenueAnalysisMeta
                 {
                     Token = token,
@@ -196,21 +192,19 @@ public sealed class RevenueAnalysisService : IRevenueAnalysisService
                     SourceLabel = sourceLabel,
                     DosFrom = request.DosFrom,
                     DosTo = request.DosTo,
-                    DataDosMin = dosDays.Count > 0 ? RaValue.FromDays(dosDays.Min()) : null,
-                    DataDosMax = dosDays.Count > 0 ? RaValue.FromDays(dosDays.Max()) : null,
-                    Claims = data.Claims.Count,
-                    Lines = data.Lines.Count,
-                    DuplicateClaimsSkipped = data.DuplicateClaims,
-                    UnmatchedLinesSkipped = data.UnmatchedLines,
+                    DataDosMin = built.DataDosMin,
+                    DataDosMax = built.DataDosMax,
+                    Claims = built.Claims,
+                    Lines = built.Lines,
+                    DuplicateClaimsSkipped = built.DuplicateClaimsSkipped,
+                    UnmatchedLinesSkipped = built.UnmatchedLinesSkipped,
                     CompressedBytes = new FileInfo(finalPath).Length,
-                    UncompressedBytes = uncompressed,
+                    UncompressedBytes = built.UncompressedBytes,
                     GeneratedOnUtc = DateTime.UtcNow,
                     GeneratedBy = request.RequestedBy,
                     Seconds = Math.Round(sw.Elapsed.TotalSeconds, 1),
-                    Warnings = data.Warnings,
+                    Warnings = built.Warnings,
                 };
-                if (data.DuplicateClaims > 0)
-                    meta.Warnings.Add($"{data.DuplicateClaims:N0} duplicate ClaimID row(s) were skipped (first row kept).");
                 await File.WriteAllTextAsync(MetaPath(token), JsonSerializer.Serialize(meta, MetaJson), ct);
 
                 job.Token = token;
@@ -349,63 +343,6 @@ public sealed class RevenueAnalysisService : IRevenueAnalysisService
                && (token == ReportCatalog.LabToken(labKey) || token == ReportCatalog.LabToken(labDisplayName));
     }
 
-    private async Task<(Dictionary<string, (string, string)> Denials, HashSet<string> NonCollectible,
-        Dictionary<string, string> CptDesc, List<string> Warnings)> LoadMastersAsync(IServiceProvider sp, CancellationToken ct)
-    {
-        var warnings = new List<string>();
-        var denials = new Dictionary<string, (string, string)>(StringComparer.OrdinalIgnoreCase);
-        var nonCollectible = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var cptDesc = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-
-        try
-        {
-            var repo = sp.GetRequiredService<IDenialCategoryMasterRepository>();
-            foreach (var row in await repo.GetCategoriesAsync(ct))
-            {
-                var key = DenialCodeKey.Normalize(row.DenialCode);
-                if (key.Length == 0) continue;
-                var entry = ((row.Description ?? "").Trim(), (row.ActionCategory ?? "").Trim());
-
-                // Several master rows can normalize to one code ("96" and "OA96" -> 96). The master is
-                // read ordered by category, so a row with a BLANK category arrives first - and taking
-                // the first row let "OA96 (no category)" hide "96 = Medical Necessity", which sent
-                // hundreds of claims to "Uncategorized". A row that has a category always wins; among
-                // equals the first is kept, and a description fills in when the kept row has none.
-                if (!denials.TryGetValue(key, out var kept))
-                    denials[key] = entry;
-                else if (kept.Item2.Length == 0 && entry.Item2.Length > 0)
-                    denials[key] = (kept.Item1.Length > 0 ? kept.Item1 : entry.Item1, entry.Item2);
-                else if (kept.Item1.Length == 0 && entry.Item1.Length > 0)
-                    denials[key] = (entry.Item1, kept.Item2);
-            }
-            foreach (var row in await repo.GetNonCollectibleAsync(ct))
-            {
-                var key = DenialCodeKey.Normalize(row.DenialCode);
-                if (key.Length > 0) nonCollectible.Add(key);
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Denial category master unavailable for Revenue Analysis.");
-            warnings.Add("The Denial Category Master could not be read - denial categories show as uncategorized.");
-        }
-
-        try
-        {
-            var fees = sp.GetRequiredService<IFeeScheduleRepository>();
-            foreach (var row in await fees.GetAllAsync(ct))
-                if (!string.IsNullOrWhiteSpace(row.ShortDescription))
-                    cptDesc.TryAdd(row.Hcpcs.Trim().ToUpperInvariant(), row.ShortDescription.Trim());
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Fee schedule unavailable for Revenue Analysis CPT descriptions.");
-            warnings.Add("The Fee Schedule could not be read - CPT codes show without descriptions.");
-        }
-
-        return (denials, nonCollectible, cptDesc, warnings);
-    }
-
     // ---------------------------------------------------------------- store
     private string HtmlPath(string token) => Path.Combine(_folder, token + ".html.gz");
     private string MetaPath(string token) => Path.Combine(_folder, token + ".json");
@@ -488,37 +425,5 @@ public sealed class RevenueAnalysisService : IRevenueAnalysisService
     private static void TryDelete(string path)
     {
         try { File.Delete(path); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-    }
-
-    private static string FileTag(string labName)
-    {
-        var tag = new string(labName.ToLowerInvariant().Select(c => char.IsLetterOrDigit(c) ? c : '_').ToArray()).Trim('_');
-        while (tag.Contains("__", StringComparison.Ordinal)) tag = tag.Replace("__", "_", StringComparison.Ordinal);
-        return tag.Length == 0 ? "lab" : tag;
-    }
-
-    /// <summary>Counts the uncompressed bytes written through it.</summary>
-    private sealed class CountingStream(Stream inner) : Stream
-    {
-        public long BytesWritten { get; private set; }
-        public override bool CanRead => false;
-        public override bool CanSeek => false;
-        public override bool CanWrite => true;
-        public override long Length => throw new NotSupportedException();
-        public override long Position { get => BytesWritten; set => throw new NotSupportedException(); }
-        public override void Flush() => inner.Flush();
-        public override Task FlushAsync(CancellationToken cancellationToken) => inner.FlushAsync(cancellationToken);
-        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-        public override void SetLength(long value) => throw new NotSupportedException();
-        public override void Write(byte[] buffer, int offset, int count) { inner.Write(buffer, offset, count); BytesWritten += count; }
-        public override void Write(ReadOnlySpan<byte> buffer) { inner.Write(buffer); BytesWritten += buffer.Length; }
-        public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
-        {
-            await inner.WriteAsync(buffer, cancellationToken);
-            BytesWritten += buffer.Length;
-        }
-        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
-            WriteAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
     }
 }

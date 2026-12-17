@@ -1,0 +1,68 @@
+{
+  "type": "object",
+  "description": "Revenue Analysis account summary (prompt Section 9, account summary mode): built from the validated page results only.",
+  "properties": {
+    "account_summary": {
+      "type": "object",
+      "properties": {
+        "revenue_position": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "component": { "type": "string" },
+              "value": { "type": "string" },
+              "pct_of_charges": { "type": [ "string", "null" ] },
+              "source": { "type": "string" }
+            },
+            "required": [ "component", "value", "pct_of_charges", "source" ],
+            "additionalProperties": false
+          }
+        },
+        "top_blockers": {
+          "type": "array",
+          "description": "At most 5, ranked by displayed dollar amount, largest first.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "rank": { "type": "integer" },
+              "blocker": { "type": "string" },
+              "amount": { "type": [ "string", "null" ] },
+              "claims": { "type": [ "string", "null" ] },
+              "pages": { "type": "array", "items": { "$ref": "#/$defs/page_id" } },
+              "concentrated_in": { "type": [ "string", "null" ] },
+              "action": { "type": "string" },
+              "sources": { "type": "array", "items": { "type": "string" } }
+            },
+            "required": [ "rank", "blocker", "amount", "claims", "pages", "concentrated_in", "action", "sources" ],
+            "additionalProperties": false
+          }
+        },
+        "cross_page_links": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "finding": { "type": "string" },
+              "pages": { "type": "array", "items": { "$ref": "#/$defs/page_id" } },
+              "sources": { "type": "array", "items": { "type": "string" } }
+            },
+            "required": [ "finding", "pages", "sources" ],
+            "additionalProperties": false
+          }
+        },
+        "data_gaps": { "type": "array", "items": { "type": "string" } }
+      },
+      "required": [ "revenue_position", "top_blockers", "cross_page_links", "data_gaps" ],
+      "additionalProperties": false
+    }
+  },
+  "required": [ "account_summary" ],
+  "additionalProperties": false,
+  "$defs": {
+    "page_id": {
+      "type": "string",
+      "enum": [ "overview", "trends", "payer", "service", "cpt", "provider_clinic", "provider_referring", "claimstatus", "denial" ]
+    }
+  }
+}

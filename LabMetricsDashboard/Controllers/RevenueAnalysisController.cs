@@ -12,20 +12,28 @@ namespace LabMetricsDashboard.Controllers;
 /// <summary>
 /// Revenue Analysis - the report team's client dashboard (Overview, Trends, Payer, Panel &amp; Billing,
 /// CPT, Clinic &amp; Provider, Claim Status, Denial, Source Data) generated from a lab's own Claim Level
-/// and Line Level data, live from the lab database or from a weekly snapshot.
-/// <para><b>Index</b> is the launcher inside the application: pick the source and DOS window, build,
-/// then open each page in its own window (<b>Page</b>, deep-linked by #hash) or download the whole
-/// dashboard as one self-contained HTML file for the client.</para>
+/// and Line Level data.
+/// <para><b>Weekly dashboards</b> (every user who can see the lab): LRN.SnapshotGenerator builds one per week
+/// from that week's master data snapshot and stores it in the snapshot container. <b>Index</b> lists them;
+/// <b>Weekly</b> opens one (each page in its own window, deep-linked by #hash) and <b>WeeklyDownload</b> saves it
+/// as one self-contained HTML file for the client. Nobody builds these on demand.</para>
+/// <para><b>Custom dashboards</b> (full admins only): the on-demand builder - live database or a snapshot week,
+/// any DOS window - through Generate / Status / Page / Download / Delete. These never carry AI insights.</para>
 /// <para>Lab resolution is authorization: only a lab the user can see is accepted, and a stored
 /// dashboard is served only to users who can see its lab.</para>
 /// </summary>
 [Authorize]
 public sealed class RevenueAnalysisController : Controller
 {
+    /// <summary>How many weeks of weekly dashboards the launcher lists (retention keeps about five).</summary>
+    private const int WeeklyListWeeks = 12;
+
     private readonly LabSettings _labSettings;
     private readonly LabConfigOptions _labConfig;
     private readonly IRevenueAnalysisService _service;
     private readonly IMasterDataSnapshotRepository _snapshots;
+    private readonly RevenueAnalysisWeeklyPages _weekly;
+    private readonly IRevenueAnalysisRebuildRequests _rebuilds;
     private readonly ILogger<RevenueAnalysisController> _logger;
 
     public RevenueAnalysisController(
@@ -33,18 +41,21 @@ public sealed class RevenueAnalysisController : Controller
         LabConfigOptions labConfig,
         IRevenueAnalysisService service,
         IMasterDataSnapshotRepository snapshots,
+        RevenueAnalysisWeeklyPages weekly,
+        IRevenueAnalysisRebuildRequests rebuilds,
         ILogger<RevenueAnalysisController> logger)
     {
         _labSettings = labSettings;
         _labConfig = labConfig;
         _service = service;
         _snapshots = snapshots;
+        _weekly = weekly;
+        _rebuilds = rebuilds;
         _logger = logger;
     }
 
-    private bool IsAdmin =>
-        User.IsInRole("Admin") || User.IsInRole("LRN Admin") || User.IsInRole("LRNAdmin")
-        || User.IsInRole("Super Admin") || User.IsInRole("SuperAdmin");
+    /// <summary>Who may build custom dashboards and open the ones built: Admin, Super Admin, LRN Admin.</summary>
+    private bool IsAdmin => MenuAccessFilter.IsFullAdmin(User);
 
     private string CurrentUser => User.Identity?.Name?.Trim() is { Length: > 0 } u ? u : "unknown";
 
@@ -59,11 +70,15 @@ public sealed class RevenueAnalysisController : Controller
     private bool CanSeeLab(string? labKey) =>
         !string.IsNullOrWhiteSpace(labKey) && VisibleLabs().Contains(labKey, StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>The visible lab a snapshot run's lab name belongs to, or null when the user cannot see it.</summary>
+    private string? VisibleLabFor(string? snapshotLabName) =>
+        VisibleLabs().FirstOrDefault(k => RevenueAnalysisService.LabMatches(snapshotLabName, k, _labConfig.DisplayNameFor(k)));
+
     // GET /RevenueAnalysis?lab=Cove
     public async Task<IActionResult> Index(string? lab, CancellationToken ct)
     {
         var labs = VisibleLabs();
-        var vm = new RevenueAnalysisIndexViewModel { AvailableLabs = labs };
+        var vm = new RevenueAnalysisIndexViewModel { AvailableLabs = labs, IsAdmin = IsAdmin };
         if (labs.Count == 0)
         {
             vm.Error = "No labs are available for your account.";
@@ -76,6 +91,39 @@ public sealed class RevenueAnalysisController : Controller
 
         vm.LabKey = labKey;
         vm.LabDisplayName = _labConfig.DisplayNameFor(labKey);
+
+        try
+        {
+            var weeks = await _weekly.ListForLabAsync(labKey, vm.LabDisplayName, WeeklyListWeeks, ct);
+            if (weeks is null)
+                vm.WeeklyError = "Weekly dashboards are not set up on this server yet (no snapshot index).";
+            else
+                vm.Weekly = weeks.Select(w => new RevenueAnalysisWeeklyOption(w.SnapshotFileId, w.WeekFolder,
+                    DateOnly.FromDateTime(w.SnapshotDate), w.BuiltOn, w.Info, w.SnapshotRunId)).ToList();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Weekly Revenue Analysis dashboards unavailable for {Lab}.", labKey);
+            vm.WeeklyError = "Weekly dashboards could not be listed right now.";
+        }
+
+        if (!vm.IsAdmin) return View(vm);
+
+        // ---- the admin's rebuild requests of the listed weeks
+        if (vm.Weekly.Count > 0)
+        {
+            try
+            {
+                var runs = vm.Weekly.Select(w => w.SnapshotRunId).Distinct().ToList();
+                vm.Rebuilds = (await _rebuilds.LatestAsync(runs, ct)).ToDictionary(p => p.Key, p => p.Value);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(ex, "Revenue Analysis rebuild requests unavailable for {Lab}.", labKey);
+            }
+        }
+
+        // ---- the admin's custom builder
         _labSettings.Labs.TryGetValue(labKey, out var config);
         vm.LiveAvailable = !string.IsNullOrWhiteSpace(config?.DbConnectionString);
         if (!vm.LiveAvailable) vm.LiveUnavailableReason = "No database connection is configured for this lab.";
@@ -102,7 +150,7 @@ public sealed class RevenueAnalysisController : Controller
                     .ToList();
             }
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogWarning(ex, "Snapshot weeks unavailable for Revenue Analysis ({Lab}).", labKey);
             vm.SnapshotError = "Weekly snapshots could not be listed right now.";
@@ -115,11 +163,90 @@ public sealed class RevenueAnalysisController : Controller
 
     private static bool Is(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
-    // POST /RevenueAnalysis/Generate  (allowed for view-only roles: building a report is reading)
+    // ======================================================================= weekly dashboards (every user)
+
+    // GET /RevenueAnalysis/Weekly/{id}#payer - a weekly dashboard (id = its snapshot index file id), in its own window.
+    [HttpGet("RevenueAnalysis/Weekly/{id:long}")]
+    public async Task<IActionResult> Weekly(long id, CancellationToken ct)
+    {
+        var (file, path, denied) = await ResolveWeeklyAsync(id, ct);
+        if (denied is not null) return denied;
+        return ServePage(path!);
+    }
+
+    // GET /RevenueAnalysis/WeeklyDownload/{id} - the same page as one .html file to send to the client.
+    [HttpGet("RevenueAnalysis/WeeklyDownload/{id:long}")]
+    public async Task<IActionResult> WeeklyDownload(long id, CancellationToken ct)
+    {
+        var (file, path, denied) = await ResolveWeeklyAsync(id, ct);
+        if (denied is not null) return denied;
+        var labKey = VisibleLabFor(file!.LabName)!;
+        return File(new GZipStream(System.IO.File.OpenRead(path!), CompressionMode.Decompress), "text/html; charset=utf-8",
+            RevenueAnalysisWeeklyPages.DownloadFileName(_labConfig.DisplayNameFor(labKey), file.WeekFolder));
+    }
+
+    private async Task<(MasterDataSnapshotFileDetail? File, string? Path, IActionResult? Denied)> ResolveWeeklyAsync(long id, CancellationToken ct)
+    {
+        var file = await _weekly.GetAsync(id, ct);
+        if (file is null)
+            return (null, null, NotFound("This weekly dashboard is no longer available: a newer run of the week replaced it, " +
+                                         "or it is older than the weeks kept. Open Revenue Analysis to pick a week."));
+        if (VisibleLabFor(file.LabName) is null)
+            return (null, null, Forbid());
+
+        try
+        {
+            return (file, await _weekly.GetLocalPathAsync(file, ct), null);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "Weekly Revenue Analysis {FileId} ({Path}) could not be read.", id, file.BlobPath);
+            return (null, null, StatusCode(503, "The weekly dashboard could not be read from storage right now. Try again in a moment."));
+        }
+    }
+
+    // POST /RevenueAnalysis/RebuildWeekly - full admins: ask LRN.SnapshotGenerator to build a week's dashboard again
+    // (id = its page's snapshot index file id). regenerate = new AI Key Insights calls; otherwise the stored insights
+    // are kept (and checked again against the rebuilt page).
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> RebuildWeekly(long id, bool regenerate = false, CancellationToken ct = default)
+    {
+        if (!IsAdmin) return Json(new { ok = false, error = "Only admins can rebuild a weekly dashboard." });
+        var file = await _weekly.GetAsync(id, ct);
+        if (file is null) return Json(new { ok = false, error = "This weekly dashboard is no longer available. Reload the page." });
+        if (VisibleLabFor(file.LabName) is null) return Json(new { ok = false, error = "You do not have access to that lab." });
+
+        try
+        {
+            if (!await _rebuilds.RequestAsync(file.SnapshotRunId, file.LabId, file.LabName, regenerate, CurrentUser, ct))
+                return Json(new { ok = false, error = "Rebuilds are not set up on this server yet (dbo.RevenueAnalysisRebuildRequest is missing)." });
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "Revenue Analysis rebuild request for run {Run} failed.", file.SnapshotRunId);
+            return Json(new { ok = false, error = "The rebuild could not be requested right now. Try again in a moment." });
+        }
+
+        _logger.LogInformation("Revenue Analysis rebuild of {Lab} {Week} (run {Run}) requested by {User}, new AI insights: {Regenerate}.",
+            file.LabName, file.WeekFolder, file.SnapshotRunId, CurrentUser, regenerate);
+        return Json(new
+        {
+            ok = true,
+            message = regenerate
+                ? "Rebuild with new AI insights requested. The dashboard service picks it up within about 15 minutes; reload this page to see it."
+                : "Rebuild requested. The dashboard service picks it up within about 15 minutes; reload this page to see it.",
+        });
+    }
+
+    // ======================================================================= custom dashboards (admins)
+
+    // POST /RevenueAnalysis/Generate
     [HttpPost]
     [ValidateAntiForgeryToken]
     public IActionResult Generate(string? lab, string? source, string? dosFrom, string? dosTo, bool refresh = false)
     {
+        if (!IsAdmin) return Json(new { ok = false, error = "Only admins can build a custom dashboard. Open a weekly dashboard instead." });
         if (!CanSeeLab(lab)) return Json(new { ok = false, error = "You do not have access to that lab." });
         var labKey = VisibleLabs().First(x => string.Equals(x, lab!.Trim(), StringComparison.OrdinalIgnoreCase));
 
@@ -167,7 +294,7 @@ public sealed class RevenueAnalysisController : Controller
     [HttpGet]
     public IActionResult Status(string? id)
     {
-        var job = _service.GetJob(id ?? "");
+        var job = IsAdmin ? _service.GetJob(id ?? "") : null;
         if (job is null || !string.Equals(job.RequestedBy, CurrentUser, StringComparison.OrdinalIgnoreCase))
             return Json(new { state = "missing", message = "This build is no longer tracked. Generate again." });
 
@@ -198,29 +325,13 @@ public sealed class RevenueAnalysisController : Controller
         unmatchedLines = m.UnmatchedLinesSkipped,
     };
 
-    // GET /RevenueAnalysis/Page/{token}#payer - the dashboard itself, opened in its own window.
+    // GET /RevenueAnalysis/Page/{token}#payer - a custom dashboard, opened in its own window.
     [HttpGet("RevenueAnalysis/Page/{token}")]
     public IActionResult Page(string token)
     {
         var (meta, path, denied) = Resolve(token);
         if (denied is not null) return denied;
-
-        // The page is self-contained (inline script and styles, inline handlers, Google Fonts) and
-        // talks to nothing, so it gets its own policy: everything inline, no network at all.
-        Response.Headers["Content-Security-Policy"] =
-            "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' https://fonts.googleapis.com; " +
-            "font-src https://fonts.gstatic.com data:; img-src data: blob:; connect-src 'none'; base-uri 'none'; " +
-            "form-action 'none'; object-src 'none'; frame-ancestors 'self'";
-        Response.Headers.CacheControl = "private, max-age=3600";
-        Response.Headers.Vary = "Accept-Encoding";
-
-        var acceptsGzip = Request.Headers.AcceptEncoding.ToString().Contains("gzip", StringComparison.OrdinalIgnoreCase);
-        if (acceptsGzip)
-        {
-            Response.Headers.ContentEncoding = "gzip";
-            return PhysicalFile(path!, "text/html; charset=utf-8");
-        }
-        return File(new GZipStream(System.IO.File.OpenRead(path!), CompressionMode.Decompress), "text/html; charset=utf-8");
+        return ServePage(path!);
     }
 
     // GET /RevenueAnalysis/Download/{token} - the same page as one .html file to send to the client.
@@ -245,6 +356,7 @@ public sealed class RevenueAnalysisController : Controller
     [ValidateAntiForgeryToken]
     public IActionResult Delete(string? token)
     {
+        if (!IsAdmin) return Json(new { ok = false, error = "Only admins can delete a custom dashboard." });
         var meta = _service.GetMeta(token ?? "");
         if (meta is null) return Json(new { ok = true });   // already expired or deleted
         if (!CanSeeLab(meta.LabKey) || !CanDelete(User, meta))
@@ -259,6 +371,7 @@ public sealed class RevenueAnalysisController : Controller
 
     private (RevenueAnalysisMeta? Meta, string? Path, IActionResult? Denied) Resolve(string token)
     {
+        if (!IsAdmin) return (null, null, Forbid());
         var meta = _service.GetMeta(token);
         var path = _service.GetFilePath(token);
         if (meta is null || path is null)
@@ -268,17 +381,60 @@ public sealed class RevenueAnalysisController : Controller
         return (meta, path, null);
     }
 
+    // ======================================================================= shared
+
+    /// <summary>Serves a stored page (gzip-compressed HTML) as is when the browser accepts gzip, else unpacked.</summary>
+    private IActionResult ServePage(string path)
+    {
+        // The page is self-contained (inline script and styles, inline handlers, Google Fonts) and
+        // talks to nothing, so it gets its own policy: everything inline, no network at all.
+        Response.Headers["Content-Security-Policy"] =
+            "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' https://fonts.googleapis.com; " +
+            "font-src https://fonts.gstatic.com data:; img-src data: blob:; connect-src 'none'; base-uri 'none'; " +
+            "form-action 'none'; object-src 'none'; frame-ancestors 'self'";
+        Response.Headers.CacheControl = "private, max-age=3600";
+        Response.Headers.Vary = "Accept-Encoding";
+
+        var acceptsGzip = Request.Headers.AcceptEncoding.ToString().Contains("gzip", StringComparison.OrdinalIgnoreCase);
+        if (acceptsGzip)
+        {
+            Response.Headers.ContentEncoding = "gzip";
+            return PhysicalFile(path, "text/html; charset=utf-8");
+        }
+        return File(new GZipStream(System.IO.File.OpenRead(path), CompressionMode.Decompress), "text/html; charset=utf-8");
+    }
+
     private static DateOnly? ParseDate(string? value) =>
         DateOnly.TryParseExact(value?.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : null;
 }
 
 public sealed record RevenueAnalysisSnapshotOption(long SnapshotRunId, string Label, long ClaimRows);
 
+/// <summary>One weekly dashboard in the launcher's list.</summary>
+/// <param name="Info">The build's details; null when its index entry is unreadable (the page still opens).</param>
+public sealed record RevenueAnalysisWeeklyOption(long FileId, string WeekFolder, DateOnly SnapshotDate, DateTime BuiltOn,
+    RevenueAnalysisWeeklyInfo? Info, long SnapshotRunId = 0)
+{
+    public string Label => $"Week {WeekFolder} (as of {SnapshotDate:MM/dd/yyyy})";
+}
+
 public sealed class RevenueAnalysisIndexViewModel
 {
     public List<string> AvailableLabs { get; set; } = [];
     public string LabKey { get; set; } = "";
     public string LabDisplayName { get; set; } = "";
+    public string? Error { get; set; }
+
+    /// <summary>Full admin: sees the custom builder and its dashboards.</summary>
+    public bool IsAdmin { get; set; }
+
+    public List<RevenueAnalysisWeeklyOption> Weekly { get; set; } = [];
+    public string? WeeklyError { get; set; }
+
+    // ---- admin only
+    /// <summary>The newest rebuild request of each listed week, by SnapshotRunId.</summary>
+    public Dictionary<long, RevenueAnalysisRebuildRequest> Rebuilds { get; set; } = [];
+
     public bool LiveAvailable { get; set; }
     public string? LiveUnavailableReason { get; set; }
     public List<RevenueAnalysisSnapshotOption> Snapshots { get; set; } = [];
@@ -287,5 +443,4 @@ public sealed class RevenueAnalysisIndexViewModel
     public DateOnly DefaultTo { get; set; }
     public IReadOnlyList<RevenueAnalysisMeta> Recent { get; set; } = [];
     public HashSet<string> DeletableTokens { get; set; } = [];
-    public string? Error { get; set; }
 }

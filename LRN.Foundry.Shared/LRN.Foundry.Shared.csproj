@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Azure OpenAI (Foundry) chat completions with structured output (json_schema) and token usage, shared by
+       the services that generate AI text. No Azure SDK: the caller supplies the API key (Key Vault through its
+       configuration, or FOUNDRY_API_KEY), so this library carries no credentials or vault code. -->
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>LRN.Foundry.Shared</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 9.0.15: same as LRN.ReportQueue.Shared, to stay on the graph LabMetricsDashboard pulls in (NU1605). -->
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="9.0.15" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="LRN.Foundry.Shared.Tests" />
+  </ItemGroup>
+
+</Project>

@@ -18,6 +18,7 @@
     <PackageReference Include="Microsoft.Data.SqlClient" Version="5.2.2" />
     <PackageReference Include="Microsoft.Extensions.Hosting" Version="9.0.15" />
     <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="9.0.15" />
+    <PackageReference Include="Microsoft.Playwright" Version="1.66.0" />
     <PackageReference Include="Parquet.Net" Version="6.1.0" />
   </ItemGroup>
 
@@ -25,6 +26,21 @@
     <!-- The report generators (and through them the LRN Metrics pages' repositories and per-lab
          rules): a snapshot is the same view model the page renders and the Excel export is built from. -->
     <ProjectReference Include="..\LRN.ReportWorker\LRN.ReportWorker.csproj" />
+    <!-- Azure OpenAI (Foundry) client with json_schema output and token usage: the Revenue Analysis Key Insights. -->
+    <ProjectReference Include="..\LRN.Foundry.Shared\LRN.Foundry.Shared.csproj" />
+  </ItemGroup>
+
+  <!-- Revenue Analysis Key Insights: the prompt has one source (docs\dashboard), copied beside the exe; its SHA-256
+       is the prompt version. The output schemas are embedded (RevenueInsightSchemas). -->
+  <ItemGroup>
+    <None Include="..\docs\dashboard\Revenue Dashboard.md" Link="Prompts\revenue-analysis-insights.md"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <EmbeddedResource Include="RevenueAnalysis\Schemas\revenue-insights-page.schema.json"
+                      LogicalName="RevenueAnalysis.Schemas.revenue-insights-page.schema.json" />
+    <EmbeddedResource Include="RevenueAnalysis\Schemas\revenue-insights-summary.schema.json"
+                      LogicalName="RevenueAnalysis.Schemas.revenue-insights-summary.schema.json" />
+    <Content Remove="RevenueAnalysis\Schemas\*.json" />
+    <None Remove="RevenueAnalysis\Schemas\*.json" />
   </ItemGroup>
 
   <!-- The snapshot core is the master file processor's (Parquet writer, Blob / folder store, retention,
@@ -36,6 +52,25 @@
     <Compile Include="..\LRN.MasterFileProcessorWorker\Snapshots\SnapshotRetention.cs" Link="Snapshots\SnapshotRetention.cs" />
     <Compile Include="..\LRN.MasterFileProcessorWorker\Snapshots\ReportSnapshotRepository.cs" Link="Snapshots\ReportSnapshotRepository.cs" />
     <Compile Include="..\LRN.MasterFileProcessorWorker\Snapshots\MasterDataSnapshotOptions.cs" Link="Snapshots\MasterDataSnapshotOptions.cs" />
+  </ItemGroup>
+
+  <!-- Its Teams notifier too (same channel and PHI scrubbing), for the Revenue Analysis alerts. -->
+  <ItemGroup>
+    <Compile Include="..\LRN.MasterFileProcessorWorker\Notifications\INotifiers.cs" Link="Notifications\INotifiers.cs" />
+    <Compile Include="..\LRN.MasterFileProcessorWorker\Notifications\NotificationModels.cs" Link="Notifications\NotificationModels.cs" />
+    <Compile Include="..\LRN.MasterFileProcessorWorker\Notifications\TeamsWebhookNotifier.cs" Link="Notifications\TeamsWebhookNotifier.cs" />
+    <Compile Include="..\LRN.MasterFileProcessorWorker\Security\PhiRedactor.cs" Link="Security\PhiRedactor.cs" />
+  </ItemGroup>
+
+  <!-- The Revenue Analysis snapshot extractor: kept beside the page template it reads, injected into the page
+       by RevenueAnalysisSnapshotExtractor only (never part of the page users open or download). -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\LabMetricsDashboard\Templates\RevenueAnalysis\snapshot-extractor.js"
+                      Link="RevenueAnalysis\snapshot-extractor.js" LogicalName="RevenueAnalysisSnapshotExtractor.js" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="LRN.SnapshotGenerator.Tests" />
   </ItemGroup>
 
   <ItemGroup>
@@ -54,16 +89,7 @@
        service's own must win in the publish folder (NETSDK1152). Same rule as LRN.ReportWorker. -->
   <Target Name="ExcludeReferencedContentFromPublish" AfterTargets="ComputeResolvedFilesToPublishList">
     <ItemGroup>
-      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
-                             Condition="( $([System.String]::Copy('%(ResolvedFileToPublish.FullPath)').Contains('LabMetricsDashboard'))
-                                          OR $([System.String]::Copy('%(ResolvedFileToPublish.FullPath)').Contains('LRN.ReportsApi'))
-                                          OR $([System.String]::Copy('%(ResolvedFileToPublish.FullPath)').Contains('LRN.ReportWorker')) )
-                                        AND (
-                                          '%(Filename)%(Extension)' == 'appsettings.json'
-                                          OR '%(Filename)%(Extension)' == 'appsettings.Development.json'
-                                          OR '%(Filename)%(Extension)' == 'web.config'
-                                          OR '%(Filename)%(Extension)' == 'PCRLabsofAmerica.json'
-                                        )" />
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="( $([System.String]::Copy('%(ResolvedFileToPublish.FullPath)').Contains('LabMetricsDashboard'))&#xA;                                          OR $([System.String]::Copy('%(ResolvedFileToPublish.FullPath)').Contains('LRN.ReportsApi'))&#xA;                                          OR $([System.String]::Copy('%(ResolvedFileToPublish.FullPath)').Contains('LRN.ReportWorker')) )&#xA;                                        AND (&#xA;                                          '%(Filename)%(Extension)' == 'appsettings.json'&#xA;                                          OR '%(Filename)%(Extension)' == 'appsettings.Development.json'&#xA;                                          OR '%(Filename)%(Extension)' == 'web.config'&#xA;                                          OR '%(Filename)%(Extension)' == 'PCRLabsofAmerica.json'&#xA;                                        )" />
     </ItemGroup>
   </Target>
 

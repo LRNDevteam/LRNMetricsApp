@@ -1,9 +1,11 @@
+using System.Text.RegularExpressions;
 using Azure.Identity;
 using LRN.MasterFileProcessorWorker.Snapshots;
 using LRN.ReportQueue.Shared;
 using LRN.ReportWorker;
 using LRN.ReportWorker.Generators;
 using LRN.SnapshotGenerator;
+using LRN.SnapshotGenerator.RevenueAnalysis;
 
 // Weekly snapshots of the LRN Metrics page reports (Executive, LIS, Production, Collection and Denial
 // Summary) per lab and RunId, taken once each report shows Success in ReportsWorkflowTracker; and of the
@@ -12,6 +14,64 @@ using LRN.SnapshotGenerator;
 // Offline check of the view-model -> Parquet conversion; needs no database, vault or storage.
 if (args.Contains("--selftest", StringComparer.OrdinalIgnoreCase))
     return await SelfTest.RunAsync();
+
+// Revenue Analysis Key Insights: --ai-check sends three small requests with no lab data to the Foundry deployment
+// (a plain json_schema, then the page and summary schemas with the real prompt) and prints model and tokens.
+// Key: FOUNDRY_API_KEY, or Key Vault secret Foundry:ApiKeySecretName in KeyVault:VaultUri.
+if (args.Contains("--ai-check", StringComparer.OrdinalIgnoreCase))
+    return await RevenueInsightAiCheck.RunAsync();
+// --generate <page.html[.gz] | page.snapshot.json> [out.json]: the week's AI Key Insights for one page, for review
+// (9 page calls + the account summary, with the checks and retry of the weekly run; no database).
+if (args.Contains("--generate", StringComparer.OrdinalIgnoreCase))
+    return await RevenueInsightGenerateCommand.RunAsync(args);
+
+// Revenue Analysis headless browser, offline commands (no vault, database or storage; appsettings.json only):
+//   --install-browser                      installs Playwright's Chromium into RevenueAnalysisWeekly:Playwright:BrowsersPath
+//   --extract <page.html[.gz]> [out.json]  reads a built page (without AI insights) into the AI input snapshot,
+//                                          for review; default output: <page>.snapshot.json beside the page
+if (args.Contains("--install-browser", StringComparer.OrdinalIgnoreCase) || args.Contains("--extract", StringComparer.OrdinalIgnoreCase))
+{
+    var offlineConfig = new ConfigurationBuilder()
+        .SetBasePath(AppContext.BaseDirectory)
+        .AddJsonFile("appsettings.json", optional: true)
+        .AddJsonFile($"appsettings.{Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT") ?? "Production"}.json", optional: true)
+        .AddEnvironmentVariables()
+        .Build();
+    var revenueOptions = offlineConfig.GetSection(RevenueAnalysisWeeklyOptions.SectionName).Get<RevenueAnalysisWeeklyOptions>()
+                         ?? new RevenueAnalysisWeeklyOptions();
+
+    if (args.Contains("--install-browser", StringComparer.OrdinalIgnoreCase))
+        return RevenueAnalysisSnapshotExtractor.InstallBrowser(revenueOptions.Playwright.BrowsersPath);
+
+    var at = Array.FindIndex(args, a => a.Equals("--extract", StringComparison.OrdinalIgnoreCase));
+    if (at + 1 >= args.Length)
+    {
+        Console.Error.WriteLine("Usage: LRN.SnapshotGenerator --extract <page.html|page.html.gz> [out.json]");
+        return 2;
+    }
+    var pagePath = Path.GetFullPath(args[at + 1]);
+    var outPath = at + 2 < args.Length && !args[at + 2].StartsWith("--", StringComparison.Ordinal)
+        ? Path.GetFullPath(args[at + 2])
+        : Regex.Replace(pagePath, @"\.html(\.gz)?$", "", RegexOptions.IgnoreCase) + ".snapshot.json";
+    try
+    {
+        var snapshot = await new RevenueAnalysisSnapshotExtractor(revenueOptions).ExtractAsync(pagePath, null, CancellationToken.None);
+        using (var doc = System.Text.Json.JsonDocument.Parse(snapshot.Json))
+            await File.WriteAllTextAsync(outPath, System.Text.Json.JsonSerializer.Serialize(doc.RootElement,
+                new System.Text.Json.JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
+        foreach (var p in snapshot.Pages)
+            Console.WriteLine($"{p.PageId,-20} {p.Chars,9:N0} chars  {p.Panels,3} panels  {p.Charts,3} charts  {p.Tables,3} tables{(p.Warning is null ? "" : "  ! " + p.Warning)}");
+        foreach (var e in snapshot.PageErrors)
+            Console.WriteLine("Page script error: " + e);
+        Console.WriteLine($"Snapshot written to {outPath}");
+        return snapshot.PageErrors.Count == 0 ? 0 : 1;
+    }
+    catch (Exception ex)
+    {
+        Console.Error.WriteLine("Extraction failed: " + ex.Message);
+        return 1;
+    }
+}
 
 var host = Host.CreateDefaultBuilder(args)
     .UseContentRoot(AppContext.BaseDirectory)
@@ -73,14 +133,48 @@ var host = Host.CreateDefaultBuilder(args)
         services.AddSingleton<SnapshotWorkflowTracker>();
         services.AddSingleton<ReportSnapshotService>();
         services.AddHostedService<ReportSnapshotWorker>();
+
+        // The weekly Revenue Analysis page, built from each week's CLAIMLEVEL + LINELEVEL snapshot and stored in
+        // the same run (RevenueAnalysisWeekly section; each lab's "RevenueAnalysis" switch in its lab file).
+        // Reads the snapshot files through LabMetricsDashboard's reader (same MasterDataSnapshot settings) and the
+        // denial / fee-schedule masters from LRNMaster, exactly as the web app's admin builder does.
+        services.Configure<RevenueAnalysisWeeklyOptions>(context.Configuration.GetSection(RevenueAnalysisWeeklyOptions.SectionName));
+        services.AddSingleton<LabMetricsDashboard.Services.ReportSnapshots.IReportSnapshotFileStore, LabMetricsDashboard.Services.ReportSnapshots.ReportSnapshotFileStore>();
+        services.AddSingleton<LabMetricsDashboard.Services.IDenialCategoryMasterRepository, LabMetricsDashboard.Services.SqlDenialCategoryMasterRepository>();
+        services.AddSingleton<LabMetricsDashboard.Services.IFeeScheduleRepository, LabMetricsDashboard.Services.SqlFeeScheduleRepository>();
+        services.AddSingleton<RevenueAnalysisWeeklyIndex>();
+        // Its AI Key Insights (RevenueAnalysisWeekly:AiInsights:Enabled and the lab's "AiInsights"): the headless
+        // browser reads the built page, the Foundry deployment (Foundry section; key lrn-foundry-api-key from the
+        // vault) writes the insights, every call is logged to dbo.RevenueInsightRun. The client and the prompt are
+        // only loaded the first time a week needs them.
+        services.AddSingleton<IRevenueInsightRunLog, SqlRevenueInsightRunLog>();
+        services.AddSingleton<RevenueInsightWeeklyStage>();
+        // Admin rebuilds filed from LRN Metrics (dbo.RevenueAnalysisRebuildRequest), worked on each poll.
+        services.AddSingleton<LabMetricsDashboard.Services.RevenueAnalysis.IRevenueAnalysisRebuildRequests,
+            LabMetricsDashboard.Services.RevenueAnalysis.SqlRevenueAnalysisRebuildRequests>();
+        // Teams alerts (partial / missing AI insights, failed rebuilds): the master file processor's notifier and
+        // channel - Notifications:Teams:Enabled here, WebhookUrl from the vault secret Notifications--Teams--WebhookUrl.
+        services.Configure<LRN.MasterFileProcessorWorker.Notifications.TeamsWebhookOptions>(context.Configuration.GetSection("Notifications:Teams"));
+        services.AddHttpClient();
+        services.AddSingleton<LRN.MasterFileProcessorWorker.Notifications.ITeamsNotifier, LRN.MasterFileProcessorWorker.Notifications.TeamsWebhookNotifier>();
+        services.AddSingleton<RevenueAnalysisAlerts>();
+        services.AddSingleton<RevenueAnalysisWeeklyService>();
+        services.AddHostedService<RevenueAnalysisWeeklyWorker>();
     })
     .Build();
 
-// One pass now, outside the service: --once. Captures whatever is due for the enabled labs and exits.
-if (args.Contains("--once", StringComparer.OrdinalIgnoreCase))
+// One pass now, outside the service: --once. Captures whatever is due for the enabled labs and exits;
+// then builds the Revenue Analysis weeks that are due, when RevenueAnalysisWeekly:Enabled is true.
+// --revenue-once runs only the Revenue Analysis pass.
+var revenueOnly = args.Contains("--revenue-once", StringComparer.OrdinalIgnoreCase);
+if (revenueOnly || args.Contains("--once", StringComparer.OrdinalIgnoreCase))
 {
-    var service = host.Services.GetRequiredService<ReportSnapshotService>();
-    await service.RunOnceAsync(CancellationToken.None);
+    if (!revenueOnly)
+        await host.Services.GetRequiredService<ReportSnapshotService>().RunOnceAsync(CancellationToken.None);
+
+    var revenue = host.Services.GetRequiredService<RevenueAnalysisWeeklyService>();
+    if (revenue.Enabled || revenueOnly)
+        await revenue.PollAsync(CancellationToken.None, ignoreMasterSwitch: revenueOnly);
     return 0;
 }
 

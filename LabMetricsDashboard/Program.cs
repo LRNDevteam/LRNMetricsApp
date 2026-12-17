@@ -684,6 +684,11 @@ builder.Services.AddSingleton<IReportSnapshotRequestQueue, SqlReportSnapshotRequ
 // weekly snapshot). Singleton: it owns the background build jobs and the generated-page store.
 builder.Services.AddSingleton<LabMetricsDashboard.Services.RevenueAnalysis.IRevenueAnalysisService,
     LabMetricsDashboard.Services.RevenueAnalysis.RevenueAnalysisService>();
+// The weekly Revenue Analysis pages LRN.SnapshotGenerator builds (snapshot index + container; scoped: the index is).
+builder.Services.AddScoped<LabMetricsDashboard.Services.RevenueAnalysis.RevenueAnalysisWeeklyPages>();
+// Admin "Rebuild" of a weekly page -> LRN.SnapshotGenerator (LRNMaster.dbo.RevenueAnalysisRebuildRequest).
+builder.Services.AddSingleton<LabMetricsDashboard.Services.RevenueAnalysis.IRevenueAnalysisRebuildRequests,
+    LabMetricsDashboard.Services.RevenueAnalysis.SqlRevenueAnalysisRebuildRequests>();
 
 // ── Reimbursement Insights chat (Foundry agent via the ReimbursementAgentProxy App Service) ──
 // The browser posts to ReimbursementChatController on this origin and this app calls the proxy,

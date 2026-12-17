@@ -60,6 +60,12 @@ public sealed class LabSnapshotConfig
     /// </summary>
     public Dictionary<string, LabReportSnapshotConfig> Reports { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// The weekly Revenue Analysis build (RevenueAnalysisWeekly section). Independent of <see cref="Enabled"/>:
+    /// it reads the week's master data snapshot, not the lab's report pages. Absent = off.
+    /// </summary>
+    public LabRevenueAnalysisConfig? RevenueAnalysis { get; set; }
+
     /// <summary>Where the file came from, for log messages.</summary>
     [JsonIgnore]
     public string SourceFile { get; set; } = "";
@@ -114,6 +120,19 @@ public sealed class LabReportSnapshotConfig
     /// DenialInsight, which is captured when the tab is uploaded or edited.
     /// </summary>
     public string TrackerReportName { get; set; } = "";
+}
+
+/// <summary>One lab's weekly Revenue Analysis switches (<c>"RevenueAnalysis"</c> in its lab file).</summary>
+public sealed class LabRevenueAnalysisConfig
+{
+    /// <summary>Build the lab's Revenue Analysis page for each week's master data snapshot.</summary>
+    public bool Enabled { get; set; }
+
+    /// <summary>
+    /// Also generate its AI Key Insights each week (needs RevenueAnalysisWeekly:AiInsights:Enabled as well). Off: the
+    /// page shows its own rule-based insights.
+    /// </summary>
+    public bool AiInsights { get; set; }
 }
 
 /// <summary>The page reports: config key, ReportSnapshotFile.ReportCode and what triggers the capture.</summary>

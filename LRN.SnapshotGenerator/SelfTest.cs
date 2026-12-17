@@ -167,7 +167,261 @@ public static class SelfTest
         Check(keyBack is not null && keyBack.Rows[0].TotalCharge == 120.5m && keyBack.Templates[0].Columns[0].DropdownValues[0] == "Red",
             "Key Insights: page model binds back with its rows and templates");
 
+        await RevenueAnalysisWeeklyAsync(Check);
+        RevenueInsightDefinitions(Check);
+
         Console.WriteLine(failed == 0 ? "All self-tests passed." : $"{failed} self-test(s) FAILED.");
         return failed == 0 ? 0 : 1;
+    }
+
+    /// <summary>
+    /// The AI Key Insights inputs shipped with the service: the prompt beside the exe (with the account summary
+    /// section) and the two embedded output schemas, usable in strict mode. No call is made (see --ai-check).
+    /// </summary>
+    private static void RevenueInsightDefinitions(Action<bool, string> check)
+    {
+        try
+        {
+            var prompt = RevenueAnalysis.RevenueInsightPrompt.Load();
+            check(prompt.Version.StartsWith("sha256:", StringComparison.Ordinal) && prompt.Version.Length == 23
+                  && prompt.Text.Contains("## 7. Output", StringComparison.Ordinal),
+                $"Revenue insights prompt: loaded from {RevenueAnalysis.RevenueInsightPrompt.RelativePath}, version {prompt.Version}");
+            check(RevenueAnalysis.RevenueInsightPrompt.VersionOf("a\r\nb\r\n") == RevenueAnalysis.RevenueInsightPrompt.VersionOf("a\nb\n")
+                  && RevenueAnalysis.RevenueInsightPrompt.VersionOf("a\nb\n") != RevenueAnalysis.RevenueInsightPrompt.VersionOf("a\nc\n"),
+                "Revenue insights prompt: the version ignores line endings and changes with the text");
+        }
+        catch (Exception ex)
+        {
+            check(false, "Revenue insights prompt: " + ex.Message);
+        }
+
+        try
+        {
+            var page = RevenueAnalysis.RevenueInsightSchemas.Page;
+            var summary = RevenueAnalysis.RevenueInsightSchemas.Summary;
+            var ids = page.Schema["$defs"]!["page"]!["properties"]!["page_id"]!["enum"]!.AsArray().Select(n => (string)n!);
+            check(page.Strict && summary.Strict && ids.SequenceEqual(RevenueAnalysis.RevenueAnalysisSnapshotExtractor.PageIds),
+                "Revenue insights schemas: page and summary load in strict mode; the page_ids are the extractor's nine");
+        }
+        catch (Exception ex)
+        {
+            check(false, "Revenue insights schemas: " + ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// The weekly Revenue Analysis path: Claim / Line Level tables written by the master file processor's own
+    /// Parquet writer, built into the page with no DOS window, and the index entry read back.
+    /// </summary>
+    private static async Task RevenueAnalysisWeeklyAsync(Action<bool, string> check)
+    {
+        static System.Data.DataTable Table(string[] columns, params object[][] rows)
+        {
+            var t = new System.Data.DataTable();
+            foreach (var c in columns) t.Columns.Add(c, typeof(string));
+            foreach (var r in rows) t.Rows.Add(r);
+            return t;
+        }
+
+        var claims = Table(["ClaimID", "DateofService", "PayerName", "ClaimStatus", "DenialCode", "ChargeAmount", "InsurancePayment",
+                            "TotalAdjustments", "InsuranceBalance", "PatientBalance"],
+            ["C1", "2024-02-10", "Aetna", "Fully Paid", "", "300", "250", "50", "0", "0"],          // years before the week: still kept
+            ["C2", "2026-11-20", "Cigna", "Fully Denied", "CO-16", "400", "0", "0", "400", "0"]);
+        var lines = Table(["ClaimID", "DateofService", "CPTCode", "Units", "ChargeAmount", "InsurancePayment", "TotalAdjustments", "InsuranceBalance"],
+            ["C1", "2024-02-10", "80305", "1", "300", "250", "50", "0"],
+            ["C2", "2026-11-20", "87798", "1", "400", "0", "0", "400"]);
+
+        var dir = Path.Combine(Path.GetTempPath(), "LRN-RevenueSelfTest-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            async Task<byte[]> ToParquet(System.Data.DataTable t, string name)
+            {
+                var file = Path.Combine(dir, name);
+                using (var reader = t.CreateDataReader())
+                    await ParquetSnapshotWriter.WriteAsync(reader, file, 1000, Parquet.CompressionMethod.Snappy, CancellationToken.None);
+                return await File.ReadAllBytesAsync(file);
+            }
+
+            var input = new LabMetricsDashboard.Services.RevenueAnalysis.RevenueAnalysisBuildInput
+            {
+                LabDisplayName = "Cove",
+                SourceLabel = LabMetricsDashboard.Services.RevenueAnalysis.RevenueAnalysisWeeklyInfo.SourceLabel("11.20.2026 - 11.26.2026", new DateOnly(2026, 11, 26)),
+                SourceShort = "Snapshot 11/26/2026",
+                AsOf = new DateTime(2026, 11, 26),
+                Masters = new LabMetricsDashboard.Services.RevenueAnalysis.RevenueAnalysisMasters(),
+            };
+            using var gz = new MemoryStream();
+            var claimBytes = await ToParquet(claims, "claims.parquet");
+            var lineBytes = await ToParquet(lines, "lines.parquet");
+            var built = await LabMetricsDashboard.Services.RevenueAnalysis.RevenueAnalysisBuilder.BuildFromParquetAsync(
+                input, claimBytes, lineBytes, gz, null, CancellationToken.None);
+            check(built.Claims == 2 && built.Lines == 2 && built.DataDosMin == new DateOnly(2024, 2, 10),
+                "Revenue Analysis: built from Parquet with no DOS window - every claim of the week's snapshot");
+
+            gz.Position = 0;
+            using var html = new StreamReader(new System.IO.Compression.GZipStream(gz, System.IO.Compression.CompressionMode.Decompress));
+            var page = await html.ReadToEndAsync();
+            check(page.StartsWith("<!DOCTYPE html", StringComparison.OrdinalIgnoreCase) && page.Contains("11.20.2026 - 11.26.2026"),
+                "Revenue Analysis: the page is gzip HTML and names its week");
+
+            var gzPath = Path.Combine(dir, "page.html.gz");
+            await File.WriteAllBytesAsync(gzPath, gz.ToArray());
+            if (await ExtractAsync(gzPath, check) is { } browser)
+                await AiStageAsync(browser, input, claimBytes, lineBytes, gzPath, dir, check);
+
+            var info = new LabMetricsDashboard.Services.RevenueAnalysis.RevenueAnalysisWeeklyInfo
+            {
+                LabKey = "Cove", RunId = "R1", WeekFolder = "11.20.2026 - 11.26.2026", SnapshotDate = new DateOnly(2026, 11, 26),
+                Claims = built.Claims, DataDosMin = built.DataDosMin, Warnings = ["w"],
+            };
+            var back = LabMetricsDashboard.Services.RevenueAnalysis.RevenueAnalysisWeeklyInfo.Parse(info.ToJson());
+            check(back is not null && back.Claims == 2 && back.SnapshotDate == info.SnapshotDate && back.DataDosMin == built.DataDosMin
+                  && back.Warnings.SequenceEqual(["w"]) && back.AiInsights == "none",
+                "Revenue Analysis: index entry (SchemaJson) reads back");
+            check(LabMetricsDashboard.Services.RevenueAnalysis.RevenueAnalysisWeeklyInfo.Parse("{not json") is null,
+                "Revenue Analysis: an unreadable index entry is null, not an error");
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch { }
+        }
+    }
+
+    /// <summary>
+    /// The headless-browser read of the built page: Playwright's Chromium, else the installed Edge. Skipped (not
+    /// failed) when neither starts, so the self-test still runs on a machine without a browser. Returns the
+    /// options of the browser that started, or null.
+    /// </summary>
+    private static async Task<RevenueAnalysis.RevenueAnalysisWeeklyOptions?> ExtractAsync(string gzPath, Action<bool, string> check)
+    {
+        RevenueAnalysis.RevenueAnalysisSnapshot? snapshot = null;
+        RevenueAnalysis.RevenueAnalysisWeeklyOptions? started = null;
+        string? lastError = null;
+        foreach (var channel in new[] { "", "msedge" })
+        {
+            try
+            {
+                var options = new RevenueAnalysis.RevenueAnalysisWeeklyOptions();
+                options.Playwright.Channel = channel;
+                options.Playwright.BrowsersPath = Environment.GetEnvironmentVariable("PLAYWRIGHT_BROWSERS_PATH") ?? "";
+                snapshot = await new RevenueAnalysis.RevenueAnalysisSnapshotExtractor(options).ExtractAsync(gzPath, null, CancellationToken.None);
+                started = options;
+                break;
+            }
+            catch (InvalidOperationException ex) when (ex.Message.StartsWith("The headless browser could not be started", StringComparison.Ordinal))
+            {
+                lastError = ex.Message;
+            }
+        }
+        if (snapshot is null)
+        {
+            Console.WriteLine("SKIP  Revenue Analysis snapshot: no headless browser (" + lastError?.Split(". ")[0] + "). Run --install-browser.");
+            return null;
+        }
+
+        check(snapshot.Pages.Select(p => p.PageId).SequenceEqual(RevenueAnalysis.RevenueAnalysisSnapshotExtractor.PageIds),
+            "Revenue Analysis snapshot: the nine page_ids of the prompt, in dashboard order");
+        using var doc = JsonDocument.Parse(snapshot.Json);
+        var overview = doc.RootElement.GetProperty("pages")[0];
+        var blocks = overview.GetProperty("blocks").EnumerateArray().ToList();
+        check(blocks.Any(b => b.GetProperty("kind").GetString() == "kpi_tiles")
+              && blocks.Any(b => b.GetProperty("kind").GetString() == "panel" && b.GetProperty("section_label").GetString() == "The Big Picture"),
+            "Revenue Analysis snapshot: Overview KPI tiles and section labels as written");
+        check(snapshot.PageJson["provider_referring"].Contains("\"tab\":\"Referring Provider\"", StringComparison.Ordinal),
+            "Revenue Analysis snapshot: Clinic and Referring Provider read as separate tabs");
+        check(!snapshot.Json.Contains("Claim-Level Detail", StringComparison.Ordinal) && !snapshot.Json.Contains("sd-table", StringComparison.Ordinal),
+            "Revenue Analysis snapshot: Source Data (claim rows) is never read");
+        check(snapshot.PageErrors.Count == 0, "Revenue Analysis snapshot: the page ran without script errors");
+        return started;
+    }
+
+    /// <summary>
+    /// Step 8 on the real page, with a stand-in model (no network): the AI stage reads the built page, the page is
+    /// built again with the insights embedded, and a page carrying insights is never read back as model input.
+    /// </summary>
+    private static async Task AiStageAsync(RevenueAnalysis.RevenueAnalysisWeeklyOptions options,
+        LabMetricsDashboard.Services.RevenueAnalysis.RevenueAnalysisBuildInput input, byte[] claimBytes, byte[] lineBytes,
+        string gzPath, string dir, Action<bool, string> check)
+    {
+        options.AiInsights.Enabled = true;
+        var extractor = new RevenueAnalysis.RevenueAnalysisSnapshotExtractor(options);
+        var stage = new RevenueAnalysis.RevenueInsightWeeklyStage(options,
+            (page, ct) => extractor.ExtractAsync(page, null, ct),
+            () => new RevenueAnalysis.RevenueInsightGenerator(new StandInModel(), RevenueAnalysis.RevenueInsightPrompt.Load(), options.AiInsights),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
+
+        var ai = await stage.RunAsync(gzPath, new RevenueAnalysis.RevenueInsightRunContext(1, "Cove", "R1", "11.20.2026 - 11.26.2026"), CancellationToken.None);
+        check(ai.Status == "ok" && ai.EmbedJson is not null && ai.StoreJson is not null && ai.SnapshotGzip is not null,
+            $"Revenue Analysis AI stage: reads the built page; 9 pages + summary pass (stand-in model){(ai.Status == "ok" ? "" : " - " + ai.Status + ": " + ai.Note)}");
+        if (ai.EmbedJson is null) return;
+
+        using var gz = new MemoryStream();
+        var rebuilt = await LabMetricsDashboard.Services.RevenueAnalysis.RevenueAnalysisBuilder.BuildFromParquetAsync(
+            input with { AiInsightsJson = ai.EmbedJson }, claimBytes, lineBytes, gz, null, CancellationToken.None);
+        gz.Position = 0;
+        using (var html = new StreamReader(new System.IO.Compression.GZipStream(gz, System.IO.Compression.CompressionMode.Decompress, leaveOpen: true)))
+        {
+            var page = await html.ReadToEndAsync();
+            check(rebuilt.Claims == 2 && page.Contains("Stand-in headline for payer", StringComparison.Ordinal)
+                  && page.Contains("\"prompt_version\":\"sha256:", StringComparison.Ordinal),
+                "Revenue Analysis AI stage: the page built again carries the insights in ai-insights-blob");
+        }
+
+        var aiPath = Path.Combine(dir, "page.ai.html.gz");
+        await File.WriteAllBytesAsync(aiPath, gz.ToArray());
+        var refused = false;
+        try { await extractor.ExtractAsync(aiPath, null, CancellationToken.None); }
+        catch (Microsoft.Playwright.PlaywrightException ex) when (ex.Message.Contains("already carries AI insights", StringComparison.Ordinal)) { refused = true; }
+        check(refused, "Revenue Analysis AI stage: a page carrying AI insights is never read back as model input");
+    }
+
+    /// <summary>Answers every call with a figure-free page (or summary) that passes the checks.</summary>
+    private sealed class StandInModel : LRN.Foundry.Shared.IFoundryChatClient
+    {
+        public string Deployment => "self-test";
+
+        public Task<LRN.Foundry.Shared.FoundryChatResult> CompleteAsync(LRN.Foundry.Shared.FoundryChatRequest request, CancellationToken ct)
+        {
+            System.Text.Json.Nodes.JsonNode answer;
+            if (request.Schema?.Name == "revenue_insights_summary")
+            {
+                answer = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["account_summary"] = new System.Text.Json.Nodes.JsonObject
+                    {
+                        ["revenue_position"] = new System.Text.Json.Nodes.JsonArray(),
+                        ["top_blockers"] = new System.Text.Json.Nodes.JsonArray(),
+                        ["cross_page_links"] = new System.Text.Json.Nodes.JsonArray(),
+                        ["data_gaps"] = new System.Text.Json.Nodes.JsonArray(),
+                    },
+                };
+            }
+            else
+            {
+                var pageId = (string)System.Text.Json.Nodes.JsonNode.Parse(request.UserPrompt)!["pages"]![0]!["page_id"]!;
+                answer = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["schema_version"] = "1.0",
+                    ["dashboard"] = "self-test",
+                    ["filter_context"] = new System.Text.Json.Nodes.JsonObject { ["date_filter"] = "", ["dimension_filters"] = "None" },
+                    ["pages"] = new System.Text.Json.Nodes.JsonArray(new System.Text.Json.Nodes.JsonObject
+                    {
+                        ["page_id"] = pageId, ["nav_label"] = pageId, ["page_title"] = pageId, ["tab"] = null,
+                        ["page_purpose"] = "Self-test.", ["headline"] = $"Stand-in headline for {pageId}.",
+                        ["key_metrics"] = new System.Text.Json.Nodes.JsonArray(), ["sections"] = new System.Text.Json.Nodes.JsonArray(),
+                        ["revenue_drivers"] = new System.Text.Json.Nodes.JsonArray(), ["revenue_blockers"] = new System.Text.Json.Nodes.JsonArray(),
+                        ["actions"] = new System.Text.Json.Nodes.JsonArray(), ["not_assessable"] = new System.Text.Json.Nodes.JsonArray(),
+                        ["data_notes"] = new System.Text.Json.Nodes.JsonArray(),
+                    }),
+                    ["account_summary"] = null,
+                };
+            }
+            return Task.FromResult(new LRN.Foundry.Shared.FoundryChatResult
+            {
+                Content = answer.ToJsonString(), FinishReason = "stop", Model = "stand-in",
+                Usage = LRN.Foundry.Shared.FoundryUsage.None, Calls = 1, Duration = TimeSpan.Zero,
+            });
+        }
     }
 }

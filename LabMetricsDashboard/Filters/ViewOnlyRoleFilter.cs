@@ -42,8 +42,8 @@ public sealed class ViewOnlyRoleFilter : IAsyncAuthorizationFilter
         "helpbot/ask",
         "reimbursementchat/ask",
         "denialworkflow/authtoken", // issues the React JWT; the API enforces the role again
-        "revenueanalysis/generate", // builds a read-only dashboard file from the lab's data - reading
-        "revenueanalysis/delete",   // removes a dashboard file they built themselves; changes no lab data
+        "revenueanalysis/generate", // (admins only) builds a read-only custom dashboard file from the lab's data - reading
+        "revenueanalysis/delete",   // (admins only) removes a custom dashboard file; changes no lab data
     ];
 
     private readonly IConfiguration _configuration;
