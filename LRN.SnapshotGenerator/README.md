@@ -186,8 +186,11 @@ dbo.ReportSnapshotFile: ReportCode REVENUEANALYSIS, ResultSetName Page, SchemaJs
 - **When:** every `RevenueAnalysisWeekly:PollMinutes`, for the latest run of each week (ended within `LookbackDays`)
   that has a CLAIMLEVEL and a LINELEVEL Data file, is not InProgress, and has no page yet.
 - **What:** every claim in the week's snapshot (no date-of-service filter), as of the snapshot date, so the same week
-  built again gives the same figures. The same builder as LRN Metrics' admin build (`RevenueAnalysisBuilder`), with
-  the denial category, non-collectible and fee-schedule masters from LRNMaster.
+  built again gives the same figures (`RevenueAnalysisBuilder`, with the denial category, non-collectible and
+  fee-schedule masters from LRNMaster).
+- **Only here:** this service is the only place a Revenue Analysis page, and its AI Key Insights, is made: when a
+  week's master data is loaded. LRN Metrics only lists, opens and downloads the stored pages; nobody builds or
+  rebuilds one there. To build a week again, re-run its master file load: the new run is built on the next poll.
 - **Re-runs and retention:** the page sits under the run's prefix, so retention deletes it with the run. A re-run of
   the week is a new RunId and is built again.
 - **Failures:** logged; retried on the next poll, up to `MaxAttempts` per run until the service restarts. A failed
@@ -214,8 +217,8 @@ text, each measure toggle as a variant) and the hidden sections. **Source Data (
   Chromium into `RevenueAnalysisWeekly:Playwright:BrowsersPath` (needs internet once). Or set `Playwright:Channel`
   to `"msedge"` to use the server's Edge, with no download.
 - **Review a page:** `LRN.SnapshotGenerator.exe --extract <page.html.gz> [out.json]` writes the snapshot (default
-  `<page>.snapshot.json` beside it) and prints each page's size. Use the page as built (Download from LRN Metrics),
-  not one with AI insights. The JSON holds the page's aggregates (payer, panel, CPT, clinic and provider names with
+  `<page>.snapshot.json` beside it) and prints each page's size. A page that already carries AI insights is refused
+  (a weekly page of a lab with AI off can be used; Download from LRN Metrics). The JSON holds the page's aggregates (payer, panel, CPT, clinic and provider names with
   their figures): keep it on the server or in the team's secure share.
 - **Size guard:** a page snapshot over `AiInsights:MaxSnapshotChars` keeps the first `AiInsights:MaxTableRows` rows of
   each table and says so in a page note.
@@ -286,27 +289,8 @@ week's AI badge.
 The insights never cost the week its page. If the page cannot be read in the browser (or reports script errors),
 the prompt or key is missing, or the calls take longer than `AiInsights:TimeoutMinutes` (default 20, added to
 `BuildTimeoutMinutes`), the page is stored with its own insights (`none`) and the reason is logged. Such a week is
-not tried again on its own: an admin rebuilds it (below). Only a failure to store or index a file fails the week,
-which is then built again, AI calls included, on the next poll.
-
-### Rebuilding a week (admins)
-
-In LRN Metrics → Revenue Analysis, full admins see **Rebuild** and **Rebuild + new AI** beside each weekly dashboard.
-Each files a row in `LRNMaster.dbo.RevenueAnalysisRebuildRequest` (script
-`Database/LRN.SnapshotGenerator/Create_RevenueAnalysisRebuildRequest.sql`); the service works it on its next poll
-(`PollMinutes`), before the week's normal builds, whatever the week's age.
-
-- **Rebuild:** the page is built again and the week's stored insights are kept, with no AI call. Each stored page is
-  checked again against the rebuilt page's figures. A page whose figures changed since (a fix in the dashboard's
-  logic) shows its own insights, and so does the account summary if it no longer matches. The stored
-  REVENUEINSIGHTS.json stays as the record of the original calls.
-- **Rebuild + new AI:** the page is built again with new calls (the budget below applies), and new insights files
-  are stored. If no call can be made (budget used up, page unreadable, key missing), the stored insights are kept as
-  above rather than dropped.
-- The request ends **Done** (with the AI outcome), **Skipped** (lab switched off, or the week replaced by a newer run,
-  or no longer in the index) or **Failed** (after `MaxAttempts` tries; the old page stays). The list in LRN Metrics shows
-  a pending, skipped or failed request under the week's badge; admins also see why a week's insights are not `ok` as
-  the badge's tooltip.
+not tried again on its own; to build it again with new calls, re-run the week's master file load. Only a failure to
+store or index a file fails the week, which is then built again, AI calls included, on the next poll.
 
 ### Token budget and alerts
 
@@ -317,16 +301,16 @@ Each files a row in `LRNMaster.dbo.RevenueAnalysisRebuildRequest` (script
   (for example the table is missing), no calls are made.
 - **Teams** (`TeamsAlerts`, and `Notifications:Teams:Enabled`; the webhook is the vault secret
   `Notifications--Teams--WebhookUrl`, the master file processor's channel): a message when a lab with AI insights gets
-  a week that is `partial` or `none` (the budget message once per budget week, not per lab), and when a rebuild is
-  skipped or fails. Messages give lab, week, run and the outcome kinds, never figures; they also go through the
+  a week that is `partial` or `none` (the budget message once per budget week, not per lab). Messages give lab, week, run and the outcome kinds, never figures; they also go through the
   master file processor's PHI scrubber. A Teams failure is logged and never stops a build.
 
 The two insights files are for admins and audit: lab users never see them in Report Snapshots, and the admin
 snapshot viewer shows a note instead of opening them. They hold the page's aggregates (payer, clinic and provider
 names with figures), no claim rows.
 
-**Review a week before switching a lab on:** `LRN.SnapshotGenerator.exe --generate <page.html.gz | page.snapshot.json> [out.json]`
-runs the whole thing for one page and writes the result (default `<page>.insights.json`), printing each call's
+**Review a week:** `LRN.SnapshotGenerator.exe --generate <page.html.gz | page.snapshot.json> [out.json]`
+runs the whole thing for one page (one without AI insights) or for a week's stored `REVENUESNAPSHOT.json.gz`
+(unzipped), and writes the result (default `<page>.insights.json`), printing each call's
 status, tokens and failed checks. It writes no database rows. It sends the page's figures (no claim rows) to the
 Foundry deployment, as the weekly run will, and its output names payers, clinics and providers with their figures:
 keep it on the server or in the team's secure share.
@@ -378,7 +362,6 @@ have in LRN Metrics is logged as "not available". Set that report's `Enabled` to
    - for the Revenue Analysis AI Key Insights: `Foundry` as in LRN.AzBlobSync, the secret
      `lrn-foundry-api-key` in this service's vault, and `Database/LRN.SnapshotGenerator/Create_RevenueInsightRun.sql`
      run on LRNMaster;
-   - for admin rebuilds: `Database/LRN.SnapshotGenerator/Create_RevenueAnalysisRebuildRequest.sql` run on LRNMaster;
    - for Teams alerts: `Notifications:Teams:Enabled` set to `true` (the webhook secret is already in the vault).
 5. **Install and start the service:** `sc create "LRN - Snapshot Generator" binPath="<folder>\LRN.SnapshotGenerator.exe" start= auto`, then start it.
 

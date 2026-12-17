@@ -19,7 +19,7 @@ namespace LabMetricsDashboard.Tests;
 
 /// <summary>
 /// The weekly Revenue Analysis pages in the web app: listed per lab, opened only as REVENUEANALYSIS / Page files,
-/// downloaded from storage once; and the custom builder closed to everyone but full admins.
+/// downloaded from storage once; and no way to build or rebuild one from the page.
 /// </summary>
 public sealed class RevenueAnalysisWeeklyTests : IDisposable
 {
@@ -119,51 +119,20 @@ public sealed class RevenueAnalysisWeeklyTests : IDisposable
     public void Download_name_is_safe(string lab, string week, string expected) =>
         Assert.Equal(expected, RevenueAnalysisWeeklyPages.DownloadFileName(lab, week));
 
-    // ---- the custom builder is admin-only
+    // ---- the page only lists and serves weekly dashboards: nobody builds or rebuilds one from it
 
-    private static RevenueAnalysisController Controller(params string[] roles)
+    [Fact]
+    public void The_page_has_no_build_or_rebuild_actions()
     {
-        var controller = new RevenueAnalysisController(null!, null!, null!, null!, null!, null!, NullLogger<RevenueAnalysisController>.Instance);
-        controller.ControllerContext = new ControllerContext
-        {
-            HttpContext = new DefaultHttpContext
-            {
-                User = new ClaimsPrincipal(new ClaimsIdentity(
-                    roles.Select(r => new Claim(ClaimTypes.Role, r)).Append(new Claim(ClaimTypes.Name, "someone")), "test"))
-            }
-        };
-        return controller;
-    }
+        var actions = typeof(RevenueAnalysisController)
+            .GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.DeclaredOnly)
+            .Where(m => !m.IsSpecialName)
+            .Select(m => m.Name)
+            .Order(StringComparer.Ordinal)
+            .ToList();
+        Assert.Equal(["Index", "Weekly", "WeeklyDownload"], actions);
 
-    [Theory]
-    [InlineData("Lab User")]
-    [InlineData("Lab Admin")]
-    [InlineData("Viewer")]
-    public void Non_admins_cannot_use_the_custom_builder(string role)
-    {
-        var c = Controller(role);
-
-        var generate = Assert.IsType<JsonResult>(c.Generate("Cove", "live", null, null));
-        Assert.Contains("Only admins", System.Text.Json.JsonSerializer.Serialize(generate.Value), StringComparison.Ordinal);
-
-        var delete = Assert.IsType<JsonResult>(c.Delete(new string('a', 32)));
-        Assert.Contains("Only admins", System.Text.Json.JsonSerializer.Serialize(delete.Value), StringComparison.Ordinal);
-
-        var status = Assert.IsType<JsonResult>(c.Status("job"));
-        Assert.Contains("missing", System.Text.Json.JsonSerializer.Serialize(status.Value), StringComparison.Ordinal);
-
-        Assert.IsType<ForbidResult>(c.Page(new string('a', 32)));
-        Assert.IsType<ForbidResult>(c.Download(new string('a', 32)));
-    }
-
-    [Theory]
-    [InlineData("Lab User")]
-    [InlineData("Lab Admin")]
-    [InlineData("Viewer")]
-    public async Task Non_admins_cannot_request_a_rebuild(string role)
-    {
-        // No index or request store: the admin check comes before either is touched.
-        var rebuild = Assert.IsType<JsonResult>(await Controller(role).RebuildWeekly(1, regenerate: true));
-        Assert.Contains("Only admins", System.Text.Json.JsonSerializer.Serialize(rebuild.Value), StringComparison.Ordinal);
+        Assert.DoesNotContain(typeof(RevenueAnalysisController).GetMethods(),
+            m => m.GetCustomAttributes(typeof(HttpPostAttribute), inherit: true).Length > 0);
     }
 }

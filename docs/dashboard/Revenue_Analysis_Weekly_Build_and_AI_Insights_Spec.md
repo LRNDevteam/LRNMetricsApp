@@ -7,14 +7,15 @@ Prompt: [`Revenue Dashboard.md`](Revenue%20Dashboard.md)
 
 Build each lab's Revenue Analysis dashboard **once a week, when that week's master data Parquet files land in
 blob storage**. Generate its AI Key Insights in the same run, and store both. Users open the stored dashboard
-and never start a build or an AI call.
+and never start a build, a rebuild or an AI call: LRN.SnapshotGenerator, when the week's master data is loaded, is
+the only place a dashboard is made (decided 2026-12-17, section 9).
 
 | | Today | After this change |
 |---|---|---|
-| Who builds the dashboard | Any user, from the launcher (Generate) | The weekly job, from the week's snapshot. Admins keep the on-demand builder (no AI) |
-| Source | Live lab database or a weekly snapshot | Weekly snapshot for everyone; live database for admins only |
-| DOS window | Chosen by the user | Weekly build: no DOS filter, every claim in that week's snapshot. Admin builds: chosen by the admin, as today |
-| Key Insights | Rule-based (in the page's JS) | Weekly build: AI insights for the default view, rule-based as fallback and when filtered. Admin builds: rule-based only |
+| Who builds the dashboard | Any user, from the launcher (Generate) | Only the weekly job, from the week's snapshot. No on-demand builder and no rebuild in the web app |
+| Source | Live lab database or a weekly snapshot | The week's snapshot |
+| DOS window | Chosen by the user | None: every claim in that week's snapshot |
+| Key Insights | Rule-based (in the page's JS) | AI insights for the default view, rule-based as fallback and when filtered |
 | AI calls | none | 10 per lab per week (9 pages + 1 account summary), whoever opens it and however often |
 | Stored where | The web server's temp folder (`RevenueAnalysis:OutputFolder`) | The snapshot container, under the week's run, indexed in `dbo.ReportSnapshotFile` |
 
@@ -30,7 +31,7 @@ Token usage is therefore **fixed per week** (labs × 10 calls), not per user.
 | Per-page insight panels | `#insights-overview`, `-trends`, `-payer`, `-service`, `-np`, `-claimstatus`, `-denial`, `-cpt`, `-prov`; `renderInsights()` | Yes: AI items render into the same panels |
 | Weekly report snapshot service | `LRN.SnapshotGenerator` (references ReportWorker → LabMetricsDashboard; blob + Key Vault; retention) | Yes: **host of the new job** |
 | Foundry client | `LRN.AzBlobSync/Services/FoundryInsightClient.cs` (Azure OpenAI chat completions, Key Vault key, retry on empty) | Copied into the shared location (see 4.4); AzBlobSync is not referenced by the worker |
-| Launcher + on-demand build | `RevenueAnalysisController.Index/Generate/Status/Delete`, `RevenueAnalysisService.Start/RunAsync` | **Admin only**, unchanged otherwise, never calls the AI (see 4.6) |
+| Launcher + on-demand build | `RevenueAnalysisController.Index/Generate/Status/Delete`, `RevenueAnalysisService.Start/RunAsync` | Launcher kept for the weekly list; the on-demand build was admin-only from step 3 and **removed** on 2026-12-17 (see 4.6) |
 
 Note: `LRN.ReportWorker/Generators/RevenueDashboardReportGenerator.cs` is a different report (the Revenue
 Dashboard Excel export) and is not touched.
@@ -68,7 +69,7 @@ LabMetricsDashboard: Revenue Analysis
 - Each poll: query `dbo.ReportSnapshotRun` / `dbo.ReportSnapshotFile` (same LookbackDays as today) for runs that
   - have `CLAIMLEVEL` and `LINELEVEL` files with `ResultSetName = 'Data'`;
   - belong to a lab whose `Labs\<LabKey>.json` has `RevenueAnalysis.Enabled = true`;
-  - have no `REVENUEANALYSIS` file yet, or have an open rebuild request (4.7).
+  - have no `REVENUEANALYSIS` file yet (a re-run of the week is a new run, so it is built again; 4.7).
 - **Stale check, like the report snapshots:** only the latest run of a week is built. A re-run of the week gets
   a new RunId and is built again; retention removes the old run's files with the rest of that run.
 - One lab at a time (`MaxConcurrentBuilds`, default 1); one lab's failure never blocks another.
@@ -89,7 +90,7 @@ LabMetricsDashboard: Revenue Analysis
   `DateTime.Today`, so a rebuild of the same week gives the same figures.
 - DOS window: **none**. The week's snapshot is the window: every claim and line in that run's Parquet files is
   used (`DosFrom = DosTo = null`). Each week's dashboard covers exactly what that week's master file holds.
-- The admin on-demand build (4.6) calls the same builder with the admin's source and DOS window.
+- The weekly build is the builder's only caller (the admin on-demand build was removed on 2026-12-17).
 
 ### 4.3 Render and extract: `RevenueAnalysisSnapshotExtractor`
 
@@ -209,20 +210,16 @@ A page whose manifest status is anything but `ok` (or that has no entry) shows t
   newest week first, with an "AI insights" badge per week (ok / partial / none).
 - `Weekly/{runId}` and `WeeklyDownload/{runId}`: stream the stored `.html.gz` from blob (existing CSP and gzip
   handling). Authorization: the run's lab must be visible to the user (same `LabMatches` check).
-- **Admin only (as today):** the existing **Build a custom dashboard** card: source (live database or a snapshot
-  week), DOS window, Generate, Status, the Recent list, Page/Download/Delete by token, the temp-folder store.
-  `Generate`, `Status` and `Delete` get an admin check (`MenuAccessFilter.IsFullAdmin`) and the card is hidden
-  from other users. These builds **never call the AI**: their panels show the rule-based insights
-  (`ai-insights-blob` stays empty).
-- `RevenueAnalysisService.RunAsync` calls the shared builder (4.2); no other change to the admin path.
-- Admin only: **Rebuild week** (4.7).
+- Nothing else: **no build and no rebuild from the web app, for any role** (2026-12-17). The controller has only
+  `Index`, `Weekly` and `WeeklyDownload` (a test checks this). Full admins additionally see the reason a week's
+  insights are not `ok` as the badge's tooltip.
 
-### 4.7 Rebuild and reruns
+### 4.7 Building a week again
 
-- Admin buttons "Rebuild" / "Rebuild + new AI" on a week: a row in `dbo.RevenueAnalysisRebuildRequest` (as built in
-  step 9; not `dbo.ReportSnapshotRequest`) with `RegenerateInsights` (false: rebuild the HTML and re-embed the stored
-  insights, each checked again against the rebuilt page; true: new AI calls). The worker picks it up on its next poll.
-- A master file re-run is a new RunId: built and generated again automatically.
+- The only way: **re-run the week's master file load**. The re-run is a new RunId, built and generated again
+  automatically on the next poll; retention removes the old run with its page.
+- A week whose insights came out `partial` / `none` is not retried on its own; the Teams alert says to re-run the
+  week's master file load.
 
 ### 4.8 Usage log
 
@@ -252,7 +249,7 @@ and never stops the week's insights.
 
 `WeeklyTokenBudget` > 0 stops new AI calls for the week (Monday 00:00 UTC onwards) once `RevenueInsightRun` shows the
 budget used; the dashboard is still built, with fallback insights. `RevenueAnalysisWeekly:TeamsAlerts` (default true)
-with `Notifications:Teams:Enabled` (default false) posts partial / missing insights and failed rebuilds to Teams.
+with `Notifications:Teams:Enabled` (default false) posts partial / missing insights to Teams.
 
 Server access for the service's managed identity: **Storage Blob Data Contributor** on the snapshot container
 (already granted), **Key Vault Secrets User** for `lrn-foundry-api-key`.
@@ -387,8 +384,22 @@ Server access for the service's managed identity: **Storage Blob Data Contributo
   `AiInsights:Enabled` true in the worker's `appsettings.json`; `Labs\Cove.json` `"RevenueAnalysis": { "Enabled": true,
   "AiInsights": true }` (every other lab stays off). Checklist for deploy, server checks, switch-on, the RCM review,
   the weekly numbers, rollback and sign-off: [`Revenue_Analysis_AI_Insights_Pilot_Checklist.md`](Revenue_Analysis_AI_Insights_Pilot_Checklist.md).
-  **Not yet run:** the pilot itself (deploy, `--ai-check`, `--generate` on a real Cove page, two reviewed weeks).
+  **Not yet run:** the pilot itself (deploy, `--ai-check`, two reviewed weeks).
   Deployment, Azure / Foundry checks and prompt handling: [`Revenue_Analysis_AI_Insights_Deployment_Checklist.md`](Revenue_Analysis_AI_Insights_Deployment_Checklist.md).
+- Change (2026-12-17): **builds only in the weekly run.** Removed from the web app: the custom builder (card, Recent
+  list, `Generate` / `Status` / `Page` / `Download` / `Delete`, `RevenueAnalysisService` and its registration) and the
+  Rebuild buttons (`RebuildWeekly`). Removed from the worker: rebuild-request processing,
+  `RevenueInsightWeeklyStage.ReuseAsync`, `RevenueAnalysisWeeklyIndex.GetWeekAsync` and the rebuild Teams alert.
+  Removed: `IRevenueAnalysisRebuildRequests` and `Create_RevenueAnalysisRebuildRequest.sql` (never deployed).
+  `LabMatches` moved to `RevenueAnalysisWeeklyPages`. The partial / none Teams alert now says to re-run the week's
+  master file load. Tests: the web controller has only `Index` / `Weekly` / `WeeklyDownload` and no POST action.
+  The step 3 and step 9 entries above describe the state before this change.
+- Change (2026-12-17): **all labs on, one window.** Every lab file has `"RevenueAnalysis": { "Enabled": true,
+  "AiInsights": true }` (the pilot is skipped at the user's request) and `RevenueAnalysisWeekly:LookbackDays` is 45, so the
+  first run builds every week the snapshots keep (KeepWeeks 5) with AI insights. Launcher: an "All labs" table at the
+  top (each visible lab's latest week, its Key Insights source, weeks with AI), plain tables, "AI generated" /
+  "AI (some pages)" / "Standard (not AI)" wording, and one dashboard window (`lrn-revenue-analysis`) for every page
+  and week instead of one window per page.
 
 Measure in step 5/7 for Cove: snapshot size per page and tokens per call. Weekly cost = labs × 10 calls × those
 tokens; record it here before step 10.
@@ -409,13 +420,17 @@ tokens; record it here before step 10.
 ## 9. Open decisions
 
 Decided (2026-12-15):
-- **Live source / on-demand builder:** stays, admin only, as it works today, without AI insights.
+- **Live source / on-demand builder:** stays, admin only, as it works today, without AI insights. *Superseded
+  2026-12-17, below.*
 - **DOS window:** the week's snapshot is the window. The weekly build uses every claim in that week's master
   file, with no DOS filter; each week gets its own dashboard.
 - **Shared Foundry client location** (step 6): new library `LRN.Foundry.Shared` (not under `LRN.AI`, which is the
   separate Ollama service).
 - **Custom builder and Rebuild access** (2026-12-16): full admins only (`MenuAccessFilter.IsFullAdmin`: Admin,
-  Super Admin, LRN Admin). Lab Admins and lab users get the weekly dashboards only.
+  Super Admin, LRN Admin). Lab Admins and lab users get the weekly dashboards only. *Superseded 2026-12-17, below.*
+- **Builds only in the weekly run** (2026-12-17): the Revenue Analysis page offers no self-service build and no
+  rebuild, for any role. Every dashboard is the weekly AI Key Insights build, made only by LRN.SnapshotGenerator when
+  the week's master data is loaded. To build a week again, re-run its master file load.
 
 Still open:
 1. **Weekly token budget value**, after step 7 measurements.

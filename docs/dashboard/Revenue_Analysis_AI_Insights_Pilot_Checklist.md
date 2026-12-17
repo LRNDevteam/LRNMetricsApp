@@ -15,9 +15,7 @@ who knows Cove's accounts. **Admin** = a full admin in LRN Metrics.
 
 - [ ] Commit `docs/dashboard/Revenue Dashboard.md` (the prompt). The worker build copies it to
       `Prompts\revenue-analysis-insights.md`; the build fails without it.
-- [ ] Run on LRNMaster, in this order (both are safe to run again):
-      1. `Database/LRN.SnapshotGenerator/Create_RevenueInsightRun.sql`
-      2. `Database/LRN.SnapshotGenerator/Create_RevenueAnalysisRebuildRequest.sql`
+- [ ] Run `Database/LRN.SnapshotGenerator/Create_RevenueInsightRun.sql` on LRNMaster (safe to run again).
 - [ ] Key Vault `kv-lrnmetrics-prod` has the secret `lrn-foundry-api-key`, and the service's identity has
       **Key Vault Secrets User** on the vault.
 - [ ] Headless browser on the worker server, either:
@@ -25,8 +23,8 @@ who knows Cove's accounts. **Admin** = a full admin in LRN Metrics.
       - `RevenueAnalysisWeekly:Playwright:Channel` set to `"msedge"` (uses the server's Edge, no download).
 - [ ] Decide on Teams alerts for the pilot: set `Notifications:Teams:Enabled` to `true` in the worker's
       `appsettings.json` to receive them (the webhook is already in the vault). Recommended for the pilot.
-- [ ] Publish both the worker (`LRN.SnapshotGenerator`) and the web app (`LabMetricsDashboard`). The web app has the
-      Rebuild buttons and the admin snapshot viewer note.
+- [ ] Publish both the worker (`LRN.SnapshotGenerator`) and the web app (`LabMetricsDashboard`). The web app only lists
+      and opens the weekly dashboards (no custom builder, no Rebuild) and has the admin snapshot viewer note.
 
 ## 2. Checks on the server, before the service runs (Ops)
 
@@ -38,17 +36,8 @@ its output.
 - [ ] `LRN.SnapshotGenerator.exe --ai-check | Out-String`: three `ok` lines. A `FAIL … Http: Foundry HTTP 400` line
       quotes Azure's reason (usually a schema the deployment rejects); stop and send it to the developer.
       Note the `cached` tokens on the second and third calls; they show Azure's prompt caching is working.
-- [ ] One real Cove page through the whole AI step, **before** switching the service on:
-      1. In LRN Metrics → Revenue Analysis → Custom dashboard (admin), build Cove from its latest weekly snapshot and
-         **Download** the HTML. Custom dashboards carry no AI insights, so the page can be read.
-      2. `LRN.SnapshotGenerator.exe --extract <page.html> | Out-String`: nine pages listed; no
-         "Page script error" lines. **A script error means every week of Cove would get no AI insights.** Send the
-         lines to the developer before going on.
-      3. `LRN.SnapshotGenerator.exe --generate <page.html> | Out-String`: 9 page calls and the summary call. Look at
-         the `checks:` column: a page that failed only on `figures` may mean the check rejects a correct figure. Send
-         the line to the developer.
-      4. Give `<page>.insights.json` to the Reviewer with the HTML (section 4). **The file names payers, clinics and
-         providers with their figures: keep it on the server or in the team's secure share. Do not email it.**
+- Pages are built only by the service, when a week's master data is loaded, so there is no real-page check before
+  switching on: Cove's first week built (section 3) is it.
 
 ## 3. Switch on (Ops)
 
@@ -60,6 +49,13 @@ its output.
       `Revenue Analysis Cove <run> (<week>): built - … AI insights ok` (or `partial` / `none` with the reason).
 - [ ] LRN Metrics → Revenue Analysis → Cove: the week shows an **AI** badge (or **AI (partial)**). As an admin,
       hover over the badge to see the reason when it is not `ok`.
+- [ ] If the week is `none` with "script error(s)": the browser could not read the page, so every Cove week would get
+      no AI insights. Send the log lines to the developer.
+- [ ] To look at the calls in detail: download the week's `REVENUESNAPSHOT.json.gz` from the snapshot container, unzip
+      it, and run `LRN.SnapshotGenerator.exe --generate <snapshot.json> | Out-String` (new calls on the same figures;
+      writes no rows, changes no page). In the `checks:` column, a page that failed only on `figures` may mean the check
+      rejects a correct figure: send the line to the developer. **The files name payers, clinics and providers with
+      their figures: keep them on the server or in the team's secure share. Do not email them.**
 
 ## 4. Review each pilot week (Reviewer)
 
@@ -130,16 +126,16 @@ ORDER BY f.CreatedOn DESC;
 
 - [ ] Record per week: total tokens, cached tokens, pages `ok` out of 9, the failure kinds. Copy the token figures
       into the spec (section 7, "Measure … for Cove") for the cost estimate.
-- [ ] If a week is `partial` or `none` for a reason that has since been fixed (for example the browser), an Admin can
-      use **Rebuild + new AI** on that week in LRN Metrics. **Rebuild** alone keeps the stored insights and makes no
-      calls.
+- [ ] If a week is `partial` or `none` for a reason that has since been fixed (for example the browser), re-run that
+      week's master file load: the new run is built, with new AI calls, on the next poll. Nothing can be rebuilt from
+      LRN Metrics.
 
 ## 6. During the pilot: if something is wrong
 
 | Situation | Do |
 |---|---|
 | An insight is wrong on a page | Note it in the review table. Nothing else is needed for the pilot: the developer tunes the prompt or the checks. |
-| The insights must come off Cove's pages now | Set `"AiInsights": false` in `Labs\Cove.json` (read on the next poll, no restart). Then an Admin uses **Rebuild** on each affected week: with AI off for the lab, the page is rebuilt with the standard insights. |
+| The insights must come off Cove's pages now | Set `"AiInsights": false` in `Labs\Cove.json` (read on the next poll, no restart). Then re-run the master file load of each affected week: with AI off for the lab, the new run is built with the standard insights. |
 | Stop all AI calls | Set `RevenueAnalysisWeekly:AiInsights:Enabled` to `false` and restart the service. Weekly pages are still built, with standard insights. |
 | Stop the weekly build altogether | Set `RevenueAnalysisWeekly:Enabled` to `false` and restart. Pages already built stay available. |
 | Every week is `none` with "script error(s)" | The page shows a browser console error the reader treats as fatal. Send the service log lines to the developer. |

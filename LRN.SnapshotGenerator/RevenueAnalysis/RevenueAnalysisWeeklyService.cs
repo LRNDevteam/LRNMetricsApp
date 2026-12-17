@@ -11,8 +11,6 @@ namespace LRN.SnapshotGenerator.RevenueAnalysis;
 
 public enum RevenueAnalysisWeeklyOutcome { Built, AlreadyBuilt, GaveUp, Failed }
 
-/// <summary>Where a build's AI Key Insights come from: new calls, or (an admin rebuild) the week's stored ones.</summary>
-public enum RevenueInsightMode { Generate, KeepStored }
 
 /// <summary>
 /// Builds each enabled lab's Revenue Analysis page once per week, from that week's master data snapshot
@@ -21,8 +19,9 @@ public enum RevenueInsightMode { Generate, KeepStored }
 /// dbo.ReportSnapshotFile (<see cref="RevenueAnalysisWeeklyInfo"/>).
 /// <para>
 /// The week's snapshot is the page's window: every claim in it, no date-of-service filter, with the
-/// snapshot date as the page's "today", so building the same week again gives the same figures. Users open
-/// the stored page; nobody builds it on demand (the admin builder in the web app stays separate).
+/// snapshot date as the page's "today", so building the same week again gives the same figures. This is the only
+/// place a page (and its AI Key Insights) is made: users open the stored page, and nobody builds or rebuilds one
+/// from LRN Metrics. To build a week again, re-run its master file load.
 /// </para>
 /// <para>
 /// Retention needs nothing extra: the page sits under the run's prefix, so it goes with the run, and a
@@ -42,7 +41,7 @@ public sealed class RevenueAnalysisWeeklyService
     private readonly ReportSnapshotOptions _snapshotOptions;
     private readonly RevenueAnalysisWeeklyOptions _options;
     private readonly RevenueInsightWeeklyStage _ai;
-    private readonly IRevenueAnalysisRebuildRequests _rebuilds;
+
     private readonly RevenueAnalysisAlerts _alerts;
     private readonly ILogger<RevenueAnalysisWeeklyService> _logger;
 
@@ -61,11 +60,11 @@ public sealed class RevenueAnalysisWeeklyService
         IOptions<ReportSnapshotOptions> snapshotOptions,
         IOptions<RevenueAnalysisWeeklyOptions> options,
         RevenueInsightWeeklyStage ai,
-        IRevenueAnalysisRebuildRequests rebuilds,
+
         RevenueAnalysisAlerts alerts,
         ILogger<RevenueAnalysisWeeklyService> logger)
     {
-        _rebuilds = rebuilds;
+
         _alerts = alerts;
         _index = index;
         _repository = repository;
@@ -107,8 +106,6 @@ public sealed class RevenueAnalysisWeeklyService
         RevenueAnalysisMasters? masters = null;
         async Task<RevenueAnalysisMasters> Masters() => masters ??= await RevenueAnalysisMasters.LoadAsync(_denials, _fees, _logger, ct);
 
-        // Admin rebuilds first (dbo.RevenueAnalysisRebuildRequest); a week rebuilt here is not built again below.
-        var rebuilt = await ProcessRebuildsAsync(labs, Masters, ct);
 
         var enabled = labs.Where(l => l.RevenueAnalysis?.Enabled == true).ToDictionary(l => l.LabId);
         if (enabled.Count == 0)
@@ -118,7 +115,7 @@ public sealed class RevenueAnalysisWeeklyService
         }
 
         var weeks = await _index.GetWeeksAsync(enabled.Keys.ToList(), _options.LookbackDays, ct);
-        var due = weeks.Where(w => w.PageBuiltOnUtc is null && !rebuilt.Contains(w.SnapshotRunId)).ToList();
+        var due = weeks.Where(w => w.PageBuiltOnUtc is null).ToList();
         _logger.LogInformation("Revenue Analysis weekly build: {Labs} lab(s) enabled ({LabKeys}), {Weeks} week(s) with master data in the last {Days} day(s), {Due} to build.",
             enabled.Count, string.Join(", ", enabled.Values.Select(l => $"{l.LabKey}#{l.LabId}")), weeks.Count, _options.LookbackDays, due.Count);
         if (due.Count == 0) return;
@@ -126,101 +123,59 @@ public sealed class RevenueAnalysisWeeklyService
         var outcomes = new List<string>();
         foreach (var week in due)
         {
-            var result = await BuildWeekAsync(enabled[week.LabId], week, await Masters(), RevenueInsightMode.Generate, rebuild: false, ct);
-            outcomes.Add($"{enabled[week.LabId].LabKey} {week.RunId}: {result.Outcome}");
+            var outcome = await BuildWeekAsync(enabled[week.LabId], week, await Masters(), ct);
+            outcomes.Add($"{enabled[week.LabId].LabKey} {week.RunId}: {outcome}");
         }
         _logger.LogInformation("Revenue Analysis weekly build done - {Outcomes}.", string.Join("; ", outcomes));
     }
 
     /// <summary>
-    /// Works the Pending admin rebuild requests. Returns the runs they were for (handled this poll, whatever the
-    /// outcome). Nothing happens before dbo.RevenueAnalysisRebuildRequest exists.
+    /// --revenue-regenerate (operations, on the server; never from LRN Metrics): builds the current week of every lab
+    /// with AI insights on again, with new AI calls, when that week's page is already built but its insights are not
+    /// <c>ok</c> (for example the headless browser was missing when it was built). Weeks that are <c>ok</c> are left
+    /// alone, so running it twice costs nothing extra. The page and its insights files replace the week's earlier ones.
     /// </summary>
-    private async Task<HashSet<long>> ProcessRebuildsAsync(
-        IReadOnlyList<LabSnapshotConfig> labs, Func<Task<RevenueAnalysisMasters>> masters, CancellationToken ct)
+    public async Task<IReadOnlyList<string>> RegenerateCurrentWeeksAsync(CancellationToken ct)
     {
-        var handled = new HashSet<long>();
-        IReadOnlyList<RevenueAnalysisRebuildRequest> pending;
-        try
-        {
-            pending = await _rebuilds.PendingAsync(ct);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            _logger.LogWarning(ex, "Revenue Analysis rebuild requests could not be read; weekly builds go on.");
-            return handled;
-        }
+        var (labs, errors) = LabSnapshotConfig.LoadAll(LabsFolder);
+        foreach (var error in errors)
+            _logger.LogWarning("Revenue Analysis lab config: {Error}", error);
 
-        foreach (var request in pending)
-        {
-            if (!handled.Add(request.SnapshotRunId)) continue;
-            var lab = request.LabId is { } labId
-                ? labs.FirstOrDefault(l => l.LabId == labId)
-                : labs.FirstOrDefault(l => string.Equals(l.LabKey, request.LabName, StringComparison.OrdinalIgnoreCase));
+        var wanted = labs.Where(l => l.RevenueAnalysis?.Enabled == true && _ai.WantedFor(l)).ToDictionary(l => l.LabId);
+        if (wanted.Count == 0)
+            return ["No lab has Revenue Analysis with AI insights switched on (or RevenueAnalysisWeekly:AiInsights:Enabled is false)."];
 
-            string? skip = null;
-            RevenueAnalysisWeek? week = null;
-            if (lab?.RevenueAnalysis?.Enabled != true)
-                skip = "Revenue Analysis is not switched on for this lab (its lab file in LRN.SnapshotGenerator\\Labs)";
-            else if ((week = await _index.GetWeekAsync(request.SnapshotRunId, ct)) is null)
-                skip = "the week's master data snapshot is no longer in the index (retention or a re-run removed it)";
-            else if (!week.IsLatest)
-                skip = "a newer run of this week replaced it; rebuild the newer one";
-            if (skip is not null)
+        var weeks = await _index.GetWeeksAsync(wanted.Keys.ToList(), _options.LookbackDays, ct);
+        var current = weeks.GroupBy(w => w.LabId).Select(g => g.OrderByDescending(w => w.SnapshotDate).First()).ToList();
+
+        RevenueAnalysisMasters? masters = null;
+        var results = new List<string>();
+        foreach (var week in current.OrderBy(w => wanted[w.LabId].LabKey, StringComparer.OrdinalIgnoreCase))
+        {
+            var lab = wanted[week.LabId];
+            var name = $"{lab.LabKey} {week.WeekFolder} (run {week.RunId})";
+            if (week.PageAiInsights == "ok")
             {
-                _logger.LogWarning("Revenue Analysis rebuild {Request} of run {Run} skipped: {Why}.", request.RequestId, request.SnapshotRunId, skip);
-                await FinishRequestAsync(request, RevenueAnalysisRebuildRequest.Skipped, skip, ct);
-                await _alerts.RebuildAsync(request.LabName, week?.WeekFolder, request.SnapshotRunId, RevenueAnalysisRebuildRequest.Skipped, skip, ct);
+                results.Add($"{name}: already has AI insights - skipped");
                 continue;
             }
-
-            await _rebuilds.StartAsync(request.RequestId, ct);
-            var attempt = request.Attempts + 1;
-            _logger.LogInformation("Revenue Analysis rebuild {Request}: {Lab} {Week} (run {Run}) requested by {User}, new AI insights: {Regenerate}; try {Try}.",
-                request.RequestId, lab!.LabKey, week!.WeekFolder, week.RunId, request.RequestedBy, request.RegenerateInsights, attempt);
-            var result = await BuildWeekAsync(lab, week, await masters(),
-                request.RegenerateInsights ? RevenueInsightMode.Generate : RevenueInsightMode.KeepStored, rebuild: true, ct);
-
-            if (result.Outcome == RevenueAnalysisWeeklyOutcome.Built)
-            {
-                var info = result.Info!;
-                await FinishRequestAsync(request, RevenueAnalysisRebuildRequest.Done,
-                    $"Rebuilt; AI insights {info.AiInsights}{(info.AiInsightsNote is null ? "" : " - " + info.AiInsightsNote)}", ct);
-            }
-            else if (attempt >= Math.Max(1, _options.MaxAttempts))
-            {
-                var message = $"failed {attempt} time(s): {result.Error}";
-                await FinishRequestAsync(request, RevenueAnalysisRebuildRequest.Failed, message, ct);
-                await _alerts.RebuildAsync(lab.LabKey, week.WeekFolder, request.SnapshotRunId, RevenueAnalysisRebuildRequest.Failed, message, ct);
-            }
-            else
-            {
-                await FinishRequestAsync(request, RevenueAnalysisRebuildRequest.Pending, $"try {attempt} failed ({result.Error}); tried again on the next poll", ct);
-            }
+            masters ??= await RevenueAnalysisMasters.LoadAsync(_denials, _fees, _logger, ct);
+            _failures.Remove(week.SnapshotRunId);
+            var outcome = await BuildWeekAsync(lab, week, masters, ct);
+            results.Add($"{name}: {outcome}");
         }
-        return handled;
+        foreach (var lab in wanted.Values.Where(l => current.All(w => w.LabId != l.LabId)).OrderBy(l => l.LabKey))
+            results.Add($"{lab.LabKey}: no master data snapshot in the last {_options.LookbackDays} days - nothing to build");
+        return results;
     }
 
-    private async Task FinishRequestAsync(RevenueAnalysisRebuildRequest request, string status, string message, CancellationToken ct)
+    private async Task<RevenueAnalysisWeeklyOutcome> BuildWeekAsync(
+        LabSnapshotConfig lab, RevenueAnalysisWeek week, RevenueAnalysisMasters masters, CancellationToken ct)
     {
-        try
-        {
-            await _rebuilds.FinishAsync(request.RequestId, status, message.Length <= 1000 ? message : message[..1000], ct);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            _logger.LogError(ex, "Revenue Analysis rebuild {Request}: its status ({Status}) could not be written.", request.RequestId, status);
-        }
-    }
-
-    private async Task<(RevenueAnalysisWeeklyOutcome Outcome, RevenueAnalysisWeeklyInfo? Info, string? Error)> BuildWeekAsync(
-        LabSnapshotConfig lab, RevenueAnalysisWeek week, RevenueAnalysisMasters masters, RevenueInsightMode mode, bool rebuild, CancellationToken ct)
-    {
-        var tag = $"{lab.LabKey} {week.RunId} ({week.WeekFolder}){(rebuild ? " rebuild" : "")}";
-        // A rebuild counts its tries in its request row; the automatic build here, per service run.
-        var tries = rebuild ? 0 : _failures.GetValueOrDefault(week.SnapshotRunId);
-        if (!rebuild && tries >= Math.Max(1, _options.MaxAttempts))
-            return (RevenueAnalysisWeeklyOutcome.GaveUp, null, null);
+        var tag = $"{lab.LabKey} {week.RunId} ({week.WeekFolder})";
+        var tries = _failures.GetValueOrDefault(week.SnapshotRunId);
+        if (tries >= Math.Max(1, _options.MaxAttempts))
+            return RevenueAnalysisWeeklyOutcome.GaveUp;
 
         // The AI stage has its own time limit (and stores the page without insights when it runs out); the build's
         // limit is extended by it, so a slow week of AI calls never costs the week its page.
@@ -229,24 +184,19 @@ public sealed class RevenueAnalysisWeeklyService
         timeout.CancelAfter(TimeSpan.FromMinutes(minutes));
         try
         {
-            var info = await BuildAndStoreAsync(lab, week, masters, mode, rebuild, timeout.Token);
+            var info = await BuildAndStoreAsync(lab, week, masters, timeout.Token);
             _failures.Remove(week.SnapshotRunId);
             _logger.LogInformation("Revenue Analysis {Tag}: built - {Claims:N0} claims, {Lines:N0} lines, {Mb:N1} MB, {Seconds}s, AI insights {Ai}{AiNote}.{Warnings}",
                 tag, info.Claims, info.Lines, info.UncompressedBytes / 1048576.0, info.Seconds, info.AiInsights,
                 info.AiInsightsNote is null ? "" : $" ({info.AiInsightsNote})",
                 info.Warnings.Count > 0 ? " Warnings: " + string.Join(" | ", info.Warnings) : "");
             if (_ai.WantedFor(lab))
-                await AlertInsightsAsync(lab, week, info, rebuild, ct);
-            return (RevenueAnalysisWeeklyOutcome.Built, info, null);
+                await AlertInsightsAsync(lab, week, info, ct);
+            return RevenueAnalysisWeeklyOutcome.Built;
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             var why = ex is OperationCanceledException ? $"the build took longer than {minutes} minutes" : ex.Message;
-            if (rebuild)
-            {
-                _logger.LogError(ex, "Revenue Analysis {Tag} failed ({Why}).", tag, why);
-                return (RevenueAnalysisWeeklyOutcome.Failed, null, why);
-            }
             _failures[week.SnapshotRunId] = ++tries;
             if (tries >= Math.Max(1, _options.MaxAttempts))
                 _logger.LogError(ex, "Revenue Analysis {Tag} failed ({Why}); try {Try} of {Max}, so it is not tried again until the service restarts.",
@@ -254,14 +204,14 @@ public sealed class RevenueAnalysisWeeklyService
             else
                 _logger.LogError(ex, "Revenue Analysis {Tag} failed ({Why}); try {Try} of {Max}, retried on the next poll.",
                     tag, why, tries, _options.MaxAttempts);
-            return (RevenueAnalysisWeeklyOutcome.Failed, null, why);
+            return RevenueAnalysisWeeklyOutcome.Failed;
         }
     }
 
     // The budget message goes out once per budget week, not once per lab.
     private DateTime? _budgetAlerted;
 
-    private Task AlertInsightsAsync(LabSnapshotConfig lab, RevenueAnalysisWeek week, RevenueAnalysisWeeklyInfo info, bool rebuild, CancellationToken ct)
+    private Task AlertInsightsAsync(LabSnapshotConfig lab, RevenueAnalysisWeek week, RevenueAnalysisWeeklyInfo info, CancellationToken ct)
     {
         if (info.AiInsightsNote?.StartsWith(RevenueInsightWeeklyStage.BudgetNotePrefix, StringComparison.Ordinal) == true)
         {
@@ -269,7 +219,7 @@ public sealed class RevenueAnalysisWeeklyService
             if (_budgetAlerted == budgetWeek) return Task.CompletedTask;
             _budgetAlerted = budgetWeek;
         }
-        return _alerts.InsightsAsync(lab.LabKey, week.WeekFolder, week.RunId, info.AiInsights, info.AiInsightsNote, rebuild, ct);
+        return _alerts.InsightsAsync(lab.LabKey, week.WeekFolder, week.RunId, info.AiInsights, info.AiInsightsNote, ct);
     }
 
     /// <summary>
@@ -280,7 +230,7 @@ public sealed class RevenueAnalysisWeeklyService
     /// itself never does; it leaves the page with its own insights).
     /// </summary>
     private async Task<RevenueAnalysisWeeklyInfo> BuildAndStoreAsync(
-        LabSnapshotConfig lab, RevenueAnalysisWeek week, RevenueAnalysisMasters masters, RevenueInsightMode mode, bool rebuild, CancellationToken ct)
+        LabSnapshotConfig lab, RevenueAnalysisWeek week, RevenueAnalysisMasters masters, CancellationToken ct)
     {
         var sw = Stopwatch.StartNew();
         if (string.IsNullOrWhiteSpace(week.BlobPrefix))
@@ -312,26 +262,11 @@ public sealed class RevenueAnalysisWeeklyService
             var lines = await _reader.ReadAsync(week.LinePath, ct);
             var built = await BuildToFileAsync(input, claims, lines, local, ct);
 
-            // AI Key Insights (spec steps 4-9), read from the page just built: new calls, or (an admin rebuild) the
-            // week's stored insights checked again against it.
+            // AI Key Insights (spec steps 4-9), generated from the figures of the page just built.
             var context = new RevenueInsightRunContext(week.SnapshotRunId, lab.LabKey, week.RunId, week.WeekFolder);
-            RevenueInsightWeeklyOutput ai;
-            if (_ai.OffReason(lab) is { } off)
-                ai = RevenueInsightWeeklyOutput.None(off);
-            else if (mode == RevenueInsightMode.KeepStored)
-                ai = await _ai.ReuseAsync(local, await ReadStoredInsightsAsync(week, ct), context, ct);
-            else
-            {
-                ai = await _ai.RunAsync(local, context, ct);
-                // A rebuild asked for new insights but no call could be made (budget, unreadable page, settings):
-                // keep the week's stored ones rather than dropping them.
-                if (rebuild && ai.StoreJson is null && week.InsightsPath is not null)
-                {
-                    var kept = await _ai.ReuseAsync(local, await ReadStoredInsightsAsync(week, ct), context, ct);
-                    if (kept.EmbedJson is not null)
-                        ai = kept with { Note = $"no new AI insights ({ai.Note}); {kept.Note}" };
-                }
-            }
+            var ai = _ai.OffReason(lab) is { } off
+                ? RevenueInsightWeeklyOutput.None(off)
+                : await _ai.RunAsync(local, context, ct);
 
             if (ai.EmbedJson is not null)
             {
@@ -403,21 +338,6 @@ public sealed class RevenueAnalysisWeeklyService
         {
             foreach (var temp in temps)
                 try { File.Delete(temp); } catch { /* temp file; swept by the work folder's cleanup */ }
-        }
-    }
-
-    /// <summary>The week's stored REVENUEINSIGHTS.json, or null when it has none or it cannot be read.</summary>
-    private async Task<string?> ReadStoredInsightsAsync(RevenueAnalysisWeek week, CancellationToken ct)
-    {
-        if (week.InsightsPath is null) return null;
-        try
-        {
-            return System.Text.Encoding.UTF8.GetString(await _reader.ReadAsync(week.InsightsPath, ct));
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            _logger.LogWarning(ex, "Revenue Analysis {Lab} {Week}: the stored AI insights ({Path}) could not be read.", week.LabName, week.WeekFolder, week.InsightsPath);
-            return null;
         }
     }
 

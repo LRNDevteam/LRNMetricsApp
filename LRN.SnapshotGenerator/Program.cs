@@ -137,7 +137,7 @@ var host = Host.CreateDefaultBuilder(args)
         // The weekly Revenue Analysis page, built from each week's CLAIMLEVEL + LINELEVEL snapshot and stored in
         // the same run (RevenueAnalysisWeekly section; each lab's "RevenueAnalysis" switch in its lab file).
         // Reads the snapshot files through LabMetricsDashboard's reader (same MasterDataSnapshot settings) and the
-        // denial / fee-schedule masters from LRNMaster, exactly as the web app's admin builder does.
+        // denial / fee-schedule masters from LRNMaster. This is the only place Revenue Analysis pages are built.
         services.Configure<RevenueAnalysisWeeklyOptions>(context.Configuration.GetSection(RevenueAnalysisWeeklyOptions.SectionName));
         services.AddSingleton<LabMetricsDashboard.Services.ReportSnapshots.IReportSnapshotFileStore, LabMetricsDashboard.Services.ReportSnapshots.ReportSnapshotFileStore>();
         services.AddSingleton<LabMetricsDashboard.Services.IDenialCategoryMasterRepository, LabMetricsDashboard.Services.SqlDenialCategoryMasterRepository>();
@@ -149,10 +149,7 @@ var host = Host.CreateDefaultBuilder(args)
         // only loaded the first time a week needs them.
         services.AddSingleton<IRevenueInsightRunLog, SqlRevenueInsightRunLog>();
         services.AddSingleton<RevenueInsightWeeklyStage>();
-        // Admin rebuilds filed from LRN Metrics (dbo.RevenueAnalysisRebuildRequest), worked on each poll.
-        services.AddSingleton<LabMetricsDashboard.Services.RevenueAnalysis.IRevenueAnalysisRebuildRequests,
-            LabMetricsDashboard.Services.RevenueAnalysis.SqlRevenueAnalysisRebuildRequests>();
-        // Teams alerts (partial / missing AI insights, failed rebuilds): the master file processor's notifier and
+        // Teams alerts (partial / missing AI insights): the master file processor's notifier and
         // channel - Notifications:Teams:Enabled here, WebhookUrl from the vault secret Notifications--Teams--WebhookUrl.
         services.Configure<LRN.MasterFileProcessorWorker.Notifications.TeamsWebhookOptions>(context.Configuration.GetSection("Notifications:Teams"));
         services.AddHttpClient();
@@ -175,6 +172,16 @@ if (revenueOnly || args.Contains("--once", StringComparer.OrdinalIgnoreCase))
     var revenue = host.Services.GetRequiredService<RevenueAnalysisWeeklyService>();
     if (revenue.Enabled || revenueOnly)
         await revenue.PollAsync(CancellationToken.None, ignoreMasterSwitch: revenueOnly);
+    return 0;
+}
+
+// --revenue-regenerate: the current week of every lab with AI insights on, built again with new AI calls when its
+// page has no (or partial) AI insights. Operations only; nothing in LRN Metrics can start it.
+if (args.Contains("--revenue-regenerate", StringComparer.OrdinalIgnoreCase))
+{
+    var results = await host.Services.GetRequiredService<RevenueAnalysisWeeklyService>().RegenerateCurrentWeeksAsync(CancellationToken.None);
+    foreach (var line in results)
+        Console.WriteLine(line);
     return 0;
 }
 

@@ -7,13 +7,14 @@ After deployment, the Cove pilot follows [`Revenue_Analysis_AI_Insights_Pilot_Ch
 ## 0. What runs where
 
 ```
-LRN Metrics (IIS)            lists / opens the weekly dashboards; admins: Rebuild buttons
-LRN - Snapshot Generator     builds each week's page, reads it in a headless browser, calls the AI,
-  (Windows service)          builds the page again with the insights, stores everything
+LRN Metrics (IIS)            lists / opens / downloads the weekly dashboards; builds nothing
+LRN - Snapshot Generator     when a week's master data is loaded: builds the week's page, reads it in a
+  (Windows service)          headless browser, calls the AI, builds the page again with the insights,
+                             stores everything. The only place pages and insights are made.
 Azure OpenAI                 lrn-labmetrics-insights-resource / deployment gpt-5-mini-labmetrics
                              (the same resource and deployment LRN.AzBlobSync already uses)
 Key Vault kv-lrnmetrics-prod lrn-foundry-api-key (AI key), Notifications--Teams--WebhookUrl (alerts)
-LRNMaster                    dbo.RevenueInsightRun, dbo.RevenueAnalysisRebuildRequest (new)
+LRNMaster                    dbo.RevenueInsightRun (new)
 Snapshot blob container      the page, REVENUEINSIGHTS.json, REVENUESNAPSHOT.json.gz (same container as today)
 ```
 
@@ -80,11 +81,8 @@ In the Azure portal / Foundry portal, resource **lrn-labmetrics-insights-resourc
       ```sql
       -- the Snapshot Generator's login
       GRANT SELECT, INSERT ON dbo.RevenueInsightRun TO [<snapshot-generator-login>];
-      GRANT SELECT, UPDATE ON dbo.RevenueAnalysisRebuildRequest TO [<snapshot-generator-login>];
-      -- the LRN Metrics web app's login
-      GRANT SELECT, INSERT, UPDATE ON dbo.RevenueAnalysisRebuildRequest TO [<lrn-metrics-login>];
       ```
-      Run after the scripts in section 4.1.
+      Run after the script in section 4.1. The web app needs no new permission.
 - [ ] **Cost**: optional Azure budget alert on the resource group of the Azure OpenAI resource. Expected use: about
       10 calls per lab per week; the pilot (section 6) measures the real tokens.
 
@@ -129,8 +127,10 @@ In the Azure portal / Foundry portal, resource **lrn-labmetrics-insights-resourc
      way). Or, for an urgent fix, edit `Prompts\revenue-analysis-insights.md` in the service folder directly and copy
      the change back into the repo afterwards.
   2. Restart the service (the prompt is read once, when the first week needs it).
-  3. `--selftest`, then `--generate` on a real page (section 5) before the next weekly run.
-  4. Weeks already built keep their insights. To apply the new prompt to one, an admin uses **Rebuild + new AI**.
+  3. `--selftest` (section 5). To try the new prompt on real figures first, run `--generate` on a week's stored
+     `REVENUESNAPSHOT.json.gz` (unzipped; it writes nothing and changes no page).
+  4. Weeks already built keep their insights; the next week loaded uses the new prompt. To apply it to a week
+     already built, re-run that week's master file load (there is no rebuild in LRN Metrics).
 - Nothing about the prompt is set in Azure or Foundry.
 
 ## 4. Deployment steps
@@ -138,8 +138,7 @@ In the Azure portal / Foundry portal, resource **lrn-labmetrics-insights-resourc
 ### 4.1 Database (LRNMaster), first
 
 - [ ] Run `Database\LRN.SnapshotGenerator\Create_RevenueInsightRun.sql`.
-- [ ] Run `Database\LRN.SnapshotGenerator\Create_RevenueAnalysisRebuildRequest.sql`.
-- [ ] Grants from 1.3, if needed. (Both scripts are safe to run again. Test database first, if you have one.)
+- [ ] Grant from 1.3, if needed. (The script is safe to run again. Test database first, if you have one.)
 
 ### 4.2 Web app (LRN Metrics)
 
@@ -152,8 +151,8 @@ In the Azure portal / Foundry portal, resource **lrn-labmetrics-insights-resourc
 - [ ] On the web server: `app_offline.htm` in the site folder (or stop the app pool); back up the site folder; copy
       the output over it, keeping server-only files; remove `app_offline.htm` (or start the pool).
 - [ ] No new settings or secrets.
-- [ ] Check: LRN Metrics → Revenue Analysis opens; a full admin sees the Custom dashboard card and Rebuild buttons, a
-      lab user does not.
+- [ ] Check: LRN Metrics → Revenue Analysis opens and lists the weekly dashboards with their Key Insights badge, and
+      **Use** / **Download** only. There is no Custom dashboard card and no Rebuild button, for any role.
 
 ### 4.3 Worker (LRN - Snapshot Generator)
 
@@ -191,14 +190,13 @@ The worker is a Windows (GUI) program: add `| Out-String` in PowerShell to see i
       | `Http 429` repeatedly | TPM quota | 1.1: quota, or lower `MaxParallelCalls` |
       | could not be reached / timeout | Network | 1.1: firewall / private endpoint |
 
-- [ ] One real Cove page: in LRN Metrics build a **custom** Cove dashboard from its latest snapshot, **Download** it,
-      then:
-      - `.\LRN.SnapshotGenerator.exe --extract <page.html> | Out-String` → 9 pages, **no "Page script error" lines**
-        (a script error would leave every week without AI insights);
-      - `.\LRN.SnapshotGenerator.exe --generate <page.html> | Out-String` → each page's status and tokens; send any
-        `checks:` lines that reject correct figures to the developer;
-      - give `<page>.insights.json` and the page to the RCM reviewer. **It names payers, clinics and providers with
-        their figures: server or secure share only.**
+- [ ] No page check is needed before starting: pages are only built by the service when a week's master data is
+      loaded, so the first Cove week built (section 6) is the real-page check. Its log line and `dbo.RevenueInsightRun`
+      show each page's outcome; a page the browser could not read shows as `AI insights none (… script error …)`.
+      To look closer, download the week's `REVENUESNAPSHOT.json.gz` from the snapshot container, unzip it, and run
+      `.\LRN.SnapshotGenerator.exe --generate <snapshot.json> | Out-String` (each page's status, tokens and failed
+      checks; writes no rows and changes no page). **It names payers, clinics and providers with their figures:
+      server or secure share only.**
 
 ## 6. Start and verify
 
@@ -214,7 +212,7 @@ The worker is a Windows (GUI) program: add `| Out-String` in PowerShell to see i
 
 | Need | Do |
 |---|---|
-| Insights off for Cove | `"AiInsights": false` in `Labs\Cove.json` (no restart), then **Rebuild** the affected weeks |
+| Insights off for Cove | `"AiInsights": false` in `Labs\Cove.json` (no restart): weeks loaded from then on get the standard insights. A week already built keeps its page; to replace it, re-run that week's master file load |
 | All AI calls off | `RevenueAnalysisWeekly:AiInsights:Enabled` = `false`, restart the service |
 | Weekly build off | `RevenueAnalysisWeekly:Enabled` = `false`, restart; built pages stay available |
-| Full rollback | Restore the backed-up service and site folders. The two tables can stay (unused). Nothing to undo in Azure |
+| Full rollback | Restore the backed-up service and site folders. The table can stay (unused). Nothing to undo in Azure |

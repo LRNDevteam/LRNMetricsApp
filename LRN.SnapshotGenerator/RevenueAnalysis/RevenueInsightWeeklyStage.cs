@@ -1,6 +1,5 @@
 using System.IO.Compression;
 using System.Text;
-using System.Text.Json.Nodes;
 using LRN.Foundry.Shared;
 using Microsoft.Extensions.Options;
 
@@ -158,111 +157,6 @@ public sealed class RevenueInsightWeeklyStage
             Gzip(snapshot!.Json),
             NoteOf(result),
             result);
-    }
-
-    /// <summary>
-    /// An admin rebuild that keeps the week's insights: no AI call. <paramref name="storedJson"/> is the week's
-    /// REVENUEINSIGHTS.json; each of its pages (and its account summary) is checked again against the page just built,
-    /// so a page whose figures changed since (a fix in the dashboard's logic) shows its own insights rather than
-    /// figures it no longer has. Returns nothing to store: the stored files stay the record of the calls.
-    /// </summary>
-    public async Task<RevenueInsightWeeklyOutput> ReuseAsync(string pagePath, string? storedJson, RevenueInsightRunContext context, CancellationToken ct)
-    {
-        var tag = $"{context.LabName} {context.RunId} ({context.WeekFolder})";
-        JsonObject? stored = null;
-        try { stored = string.IsNullOrWhiteSpace(storedJson) ? null : JsonNode.Parse(storedJson) as JsonObject; }
-        catch (System.Text.Json.JsonException) { }
-        if (stored?["pages"] is not JsonArray storedPages || stored["manifest"] is not JsonObject storedManifest)
-            return RevenueInsightWeeklyOutput.None("no stored AI insights to keep for this week; rebuild with new AI insights to generate them");
-
-        var minutes = Math.Max(1, _options.AiInsights.TimeoutMinutes);
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromMinutes(minutes));
-        var (snapshot, unreadable) = await ReadPageAsync(pagePath, tag, minutes, timeout.Token, ct);
-        if (unreadable is not null) return unreadable;
-
-        var dashboard = (string?)stored["dashboard"] ?? "";
-        var filter = stored["filter_context"] as JsonObject ?? new JsonObject { ["date_filter"] = "", ["dimension_filters"] = "None" };
-        var byId = storedPages.OfType<JsonObject>()
-            .Where(p => p["page_id"] is JsonValue)
-            .GroupBy(p => (string)p["page_id"]!)
-            .ToDictionary(g => g.Key, g => g.First());
-        var statusIn = storedManifest["pages"] as JsonObject;
-
-        var statuses = new JsonObject();
-        var kept = new List<JsonObject>();
-        var notes = new List<string>();
-        foreach (var id in RevenueAnalysisSnapshotExtractor.PageIds)
-        {
-            var before = (string?)statusIn?[id] ?? "skipped";
-            if (!byId.TryGetValue(id, out var page))
-            {
-                statuses[id] = before;
-                if (before != "ok") notes.Add($"{id}: {before}");
-                continue;
-            }
-            if (!snapshot!.PageJson.TryGetValue(id, out var pageSnapshot))
-            {
-                statuses[id] = "skipped";
-                notes.Add($"{id}: not on the rebuilt page");
-                continue;
-            }
-            var answer = new JsonObject
-            {
-                ["schema_version"] = "1.0",
-                ["dashboard"] = dashboard,
-                ["filter_context"] = filter.DeepClone(),
-                ["pages"] = new JsonArray(page.DeepClone()),
-                ["account_summary"] = null,
-            }.ToJsonString();
-            var check = RevenueInsightValidator.ValidatePage(answer, id, pageSnapshot, snapshot.FilterContextJson);
-            if (check.Ok)
-            {
-                kept.Add(check.Result!);
-                statuses[id] = "ok";
-            }
-            else
-            {
-                statuses[id] = "fallback";
-                notes.Add($"{id}: no longer matches the rebuilt page ({check.CodeText})");
-            }
-        }
-
-        JsonObject? summary = null;
-        var summaryStatus = "skipped";
-        if (stored["account_summary"] is JsonObject storedSummary && kept.Count > 0)
-        {
-            var check = RevenueInsightValidator.ValidateSummary(new JsonObject { ["account_summary"] = storedSummary.DeepClone() }.ToJsonString(), kept);
-            summaryStatus = check.Ok ? "ok" : "fallback";
-            if (check.Ok) summary = check.Result?["account_summary"] as JsonObject ?? storedSummary;
-        }
-        if (summaryStatus != "ok") notes.Add($"{RevenueInsightGenerator.SummaryId}: {summaryStatus}");
-
-        var generated = (string?)storedManifest["generated_utc"] ?? "";
-        var embed = new JsonObject
-        {
-            ["schema_version"] = (string?)stored["schema_version"] ?? "1.0",
-            ["dashboard"] = dashboard,
-            ["filter_context"] = filter.DeepClone(),
-            ["pages"] = new JsonArray(kept.Select(p => (JsonNode)p.DeepClone()).ToArray()),
-            ["account_summary"] = summary?.DeepClone(),
-            ["manifest"] = new JsonObject
-            {
-                ["model"] = (string?)storedManifest["model"] ?? "",
-                ["generated_utc"] = generated,
-                ["prompt_version"] = (string?)storedManifest["prompt_version"] ?? "",
-                ["pages"] = statuses,
-                ["account_summary"] = summaryStatus,
-            },
-        };
-
-        var status = kept.Count == 0 ? "none"
-            : kept.Count == RevenueAnalysisSnapshotExtractor.PageIds.Count && summaryStatus == "ok" ? "ok"
-            : "partial";
-        var note = $"kept the AI insights generated {generated}" + (notes.Count == 0 ? "" : "; " + string.Join("; ", notes));
-        _logger.LogInformation("Revenue Analysis {Tag}: kept the stored AI insights - {Kept} page(s) still match, summary {Summary}.",
-            tag, kept.Count, summaryStatus);
-        return new RevenueInsightWeeklyOutput(status, kept.Count > 0 ? embed.ToJsonString() : null, null, null, note, null);
     }
 
     /// <summary>Reads the page's figures; on failure, the None output to return instead (only the service stopping throws).</summary>

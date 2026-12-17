@@ -6,7 +6,22 @@
     var newest = Model.Weekly.FirstOrDefault();
 }
 
+@functions {
+    // One wording everywhere for where a week's Key Insights came from.
+    static (string Text, string Css) InsightsLabel(string? ai) => ai switch
+    {
+        "ok" => ("AI generated", "text-success fw-semibold"),
+        "partial" => ("AI (some pages)", "text-warning-emphasis fw-semibold"),
+        null => ("—", "text-muted"),
+        _ => ("Standard (not AI)", "text-muted"),
+    };
+}
+
 <style>
+    .ra-table { font-size: 13px; }
+    .ra-table th { font-weight: 600; color: #44535c; background: #f6f8f9; white-space: nowrap; }
+    .ra-table td, .ra-table th { padding: 6px 10px; vertical-align: middle; }
+    .ra-table tr.ra-selected > td { background: #eef6f5; }
     .ra-pages { display:grid; grid-template-columns:repeat(auto-fill,minmax(250px,1fr)); gap:12px; }
     .ra-tile { display:flex; gap:12px; align-items:flex-start; text-align:left; width:100%; padding:14px 16px;
                border:1px solid #dbe3e6; border-radius:12px; background:#fff; transition:box-shadow .15s, border-color .15s; }
@@ -18,19 +33,16 @@
     .ra-tile .ra-title { font-weight:600; color:#0E2438; }
     .ra-tile .ra-desc { font-size:12px; color:#5C6E79; line-height:1.35; }
     .ra-tile .ra-open { margin-left:auto; color:#8B9BA5; }
-    .ra-status { min-height:24px; }
-    tr.ra-selected > td { background:#E4F1EF; }
+    .ra-status { min-height: 22px; }
 </style>
 
-<div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
-    <div>
-        <h4 class="mb-0"><i class="bi bi-window-stack"></i> Revenue Analysis</h4>
-        <small class="text-muted">
-            The client revenue dashboard - overview, trends, payers, panels, CPT, clinics &amp; providers, claim status, denials and source
-            data - for <strong>@Model.LabDisplayName</strong>. A new dashboard is built each week from that week's Claim Level and Line Level
-            master data. Each page opens in its own window, and the whole dashboard downloads as one HTML file to send to the client or
-            accounting team.
-        </small>
+<div class="mb-3">
+    <h4 class="mb-1"><i class="bi bi-window-stack"></i> Revenue Analysis</h4>
+    <div class="small text-muted">
+        Weekly dashboards for <strong>@Model.LabDisplayName</strong> (change the lab with the lab picker at the top). A dashboard is built automatically every week, when that week's Claim Level and Line Level master data is loaded.
+        <strong>Key Insights</strong>: <span class="text-success fw-semibold">AI generated</span> means the insights at the bottom of each
+        page were written by AI from that week's figures (the panel itself says "AI-generated from this week's figures"); <span class="text-muted">Standard (not AI)</span>
+        means the dashboard's built-in insights.
     </div>
 </div>
 
@@ -40,81 +52,49 @@
     return;
 }
 
-@Html.AntiForgeryToken()
+@if (Model.WeeklyError is not null)
+{
+    <div class="alert alert-warning small">@Model.WeeklyError</div>
+}
 
-<div class="card shadow-sm mb-3" id="ra-weekly">
-    <div class="card-header bg-white fw-semibold">Weekly dashboards for @Model.LabDisplayName</div>
-    @if (Model.WeeklyError is not null)
-    {
-        <div class="card-body small text-warning">@Model.WeeklyError</div>
-    }
-    else if (Model.Weekly.Count == 0)
+@* ---- the selected lab's weeks *@
+<div class="card mb-3" id="ra-weekly">
+    <div class="card-header bg-white fw-semibold py-2">Weekly dashboards — @Model.LabDisplayName</div>
+    @if (Model.WeeklyError is null && Model.Weekly.Count == 0)
     {
         <div class="card-body small text-muted">
-            No weekly dashboard has been built for this lab yet. One is built automatically after each week's master file is loaded.
+            No weekly dashboard has been built for this lab yet. One is built automatically after the week's master file is loaded.
         </div>
     }
-    else
+    else if (Model.Weekly.Count > 0)
     {
         <div class="table-responsive">
-            <table class="table table-sm table-hover mb-0 align-middle">
-                <thead class="table-light">
-                    <tr><th>Week</th><th>Data as of</th><th>DOS in data</th><th class="text-end">Claims</th><th class="text-end">Lines</th><th>Key Insights</th><th></th></tr>
+            <table class="table table-bordered ra-table mb-0">
+                <thead>
+                    <tr><th>Week</th><th>Data as of</th><th class="text-end">Claims</th><th>Key Insights</th><th></th></tr>
                 </thead>
                 <tbody>
                     @foreach (var w in Model.Weekly)
                     {
                         var i = w.Info;
-                        var ai = i?.AiInsights ?? "none";
-                        var label = w.Label + (i is null ? "" : " · " + i.Claims.ToString("N0") + " claims");
+                        var (text, css) = InsightsLabel(i?.AiInsights ?? "none");
+                        var aiNote = Model.IsAdmin && i?.AiInsights != "ok" ? i?.AiInsightsNote : null;
+                        var label = w.Label + (i is null ? "" : " · " + i.Claims.ToString("N0") + " claims") + " · " + text;
                         <tr class="@(w == newest ? "ra-selected" : "")" data-weekly-row="@w.FileId">
                             <td class="text-nowrap">@w.WeekFolder</td>
                             <td class="text-nowrap">@w.SnapshotDate.ToString("MM/dd/yyyy")</td>
-                            <td class="text-nowrap">@(i?.DataDosMin?.ToString("MM/dd/yyyy")) – @(i?.DataDosMax?.ToString("MM/dd/yyyy"))</td>
                             <td class="text-end">@(i?.Claims.ToString("N0"))</td>
-                            <td class="text-end">@(i?.Lines.ToString("N0"))</td>
-                            <td>
-                                @{ var aiNote = Model.IsAdmin ? i?.AiInsightsNote : null; }
-                                @if (ai == "ok")
+                            <td class="@css">
+                                @text
+                                @if (aiNote is not null)
                                 {
-                                    <span class="badge text-bg-success">AI</span>
-                                }
-                                else if (ai == "partial")
-                                {
-                                    <span class="badge text-bg-warning" title="@(aiNote ?? "Some pages show the standard insights")">AI (partial)</span>
-                                }
-                                else
-                                {
-                                    <span class="badge text-bg-light text-muted border" title="@aiNote">Standard</span>
-                                }
-                                @if (Model.IsAdmin && Model.Rebuilds.TryGetValue(w.SnapshotRunId, out var rq))
-                                {
-                                    var when = rq.RequestedOnUtc.ToLocalTime().ToString("MMM d, h:mm tt");
-                                    if (rq.Status == RevenueAnalysisRebuildRequest.Pending)
-                                    {
-                                        <div class="small text-primary" title="@rq.Message">
-                                            <i class="bi bi-hourglass-split"></i> Rebuild@(rq.RegenerateInsights ? " with new AI insights" : "") requested @when by @rq.RequestedBy
-                                        </div>
-                                    }
-                                    else if (rq.Status == RevenueAnalysisRebuildRequest.Failed || rq.Status == RevenueAnalysisRebuildRequest.Skipped)
-                                    {
-                                        <div class="small text-danger" title="@rq.Message">
-                                            <i class="bi bi-exclamation-triangle"></i> Rebuild of @when @rq.Status.ToLowerInvariant(): @rq.Message
-                                        </div>
-                                    }
+                                    <div class="small text-muted fw-normal">@aiNote</div>
                                 }
                             </td>
                             <td class="text-end text-nowrap">
-                                <button type="button" class="btn btn-link btn-sm p-0 me-2 ra-use-weekly" data-id="@w.FileId"
-                                        data-label="@label" data-warnings="@System.Text.Json.JsonSerializer.Serialize(i?.Warnings ?? [])">Use</button>
-                                <a class="btn btn-link btn-sm p-0" href="@Url.Content($"~/RevenueAnalysis/WeeklyDownload/{w.FileId}")">Download</a>
-                                @if (Model.IsAdmin)
-                                {
-                                    <button type="button" class="btn btn-link btn-sm p-0 ms-2 ra-rebuild" data-id="@w.FileId" data-regenerate="false"
-                                            title="Build this week's dashboard again from its snapshot and keep its stored AI insights (no AI calls)">Rebuild</button>
-                                    <button type="button" class="btn btn-link btn-sm p-0 ms-2 ra-rebuild" data-id="@w.FileId" data-regenerate="true"
-                                            title="Build this week's dashboard again with new AI Key Insights (uses AI tokens)">Rebuild + new AI</button>
-                                }
+                                <button type="button" class="btn btn-sm btn-outline-primary py-0 ra-open-week" data-id="@w.FileId"
+                                        data-label="@label" data-warnings="@System.Text.Json.JsonSerializer.Serialize(i?.Warnings ?? [])">Open</button>
+                                <a class="btn btn-sm btn-link py-0" href="@Url.Content($"~/RevenueAnalysis/WeeklyDownload/{w.FileId}")">Download</a>
                             </td>
                         </tr>
                     }
@@ -124,21 +104,16 @@
     }
 </div>
 
-<div class="card shadow-sm mb-3">
-    <div class="card-header bg-white d-flex justify-content-between align-items-center flex-wrap gap-2">
+@* ---- the pages of the chosen week: each tile opens (or switches) the one dashboard window *@
+<div class="card mb-3">
+    <div class="card-header bg-white py-2 d-flex justify-content-between align-items-center flex-wrap gap-2">
         <div>
             <span class="fw-semibold">Dashboard pages</span>
-            <span id="ra-current" class="small text-muted ms-2">Choose a weekly dashboard to open its pages.</span>
+            <span id="ra-current" class="small text-muted ms-2">Choose a week above.</span>
         </div>
-        <div class="d-flex gap-2">
-            <button type="button" id="ra-open-all" class="btn btn-outline-primary btn-sm" disabled
-                    title="Opens every page in its own window - allow pop-ups for this site if the browser asks">
-                <i class="bi bi-windows"></i> Open all pages
-            </button>
-            <a id="ra-download" class="btn btn-outline-success btn-sm disabled" href="#" aria-disabled="true">
-                <i class="bi bi-download"></i> Download HTML
-            </a>
-        </div>
+        <a id="ra-download" class="btn btn-outline-secondary btn-sm disabled" href="#" aria-disabled="true">
+            <i class="bi bi-download"></i> Download HTML
+        </a>
     </div>
     <div class="card-body">
         <div class="ra-pages">
@@ -155,310 +130,69 @@
                 </button>
             }
         </div>
-        <div id="ra-warnings" class="small text-warning mt-3"></div>
-        <div id="ra-status" class="ra-status small text-muted mt-2"></div>
+        <div class="small text-muted mt-2">Every page opens in the same dashboard window: click another tile to switch that window to it.</div>
+        <div id="ra-warnings" class="small text-warning mt-2"></div>
+        <div id="ra-status" class="ra-status small text-muted"></div>
     </div>
 </div>
-
-@if (Model.IsAdmin)
-{
-    <div class="card shadow-sm mb-3 border-secondary-subtle">
-        <div class="card-header bg-white">
-            <span class="fw-semibold">Custom dashboard</span>
-            <span class="badge text-bg-secondary ms-2">Admin</span>
-            <span class="small text-muted ms-2">Any source and date-of-service window. Shows the standard Key Insights only.</span>
-        </div>
-        <div class="card-body">
-            <form id="ra-form" class="row g-3 align-items-end">
-                <input type="hidden" name="lab" value="@Model.LabKey" />
-
-                <div class="col-lg-5">
-                    <label class="form-label fw-semibold small mb-1" for="ra-source">Data source</label>
-                    <select id="ra-source" name="source" class="form-select form-select-sm">
-                        @if (Model.LiveAvailable)
-                        {
-                            <option value="live" selected>Live - current Claim Level &amp; Line Level data (lab database)</option>
-                        }
-                        else
-                        {
-                            <option value="" disabled>Live database - @Model.LiveUnavailableReason</option>
-                        }
-                        @if (Model.Snapshots.Count > 0)
-                        {
-                            <optgroup label="Historic weekly snapshots">
-                                @foreach (var s in Model.Snapshots)
-                                {
-                                    <option value="snapshot:@s.SnapshotRunId" selected="@(!Model.LiveAvailable && s == Model.Snapshots[0])">
-                                        @s.Label - @s.ClaimRows.ToString("N0") claims
-                                    </option>
-                                }
-                            </optgroup>
-                        }
-                    </select>
-                    <div class="form-text">
-                        @if (Model.SnapshotError is not null)
-                        {
-                            <span class="text-warning">@Model.SnapshotError</span>
-                        }
-                        else if (Model.Snapshots.Count == 0)
-                        {
-                            <span>No weekly Claim / Line Level snapshots are on file for this lab yet.</span>
-                        }
-                        else
-                        {
-                            <span>Snapshots are the Claim and Line Level masters exactly as they stood at the end of that week.</span>
-                        }
-                    </div>
-                </div>
-
-                <div class="col-sm-6 col-lg-2">
-                    <label class="form-label fw-semibold small mb-1" for="ra-from">DOS from</label>
-                    <input type="date" id="ra-from" name="dosFrom" class="form-control form-control-sm" value="@Model.DefaultFrom.ToString("yyyy-MM-dd")" />
-                </div>
-                <div class="col-sm-6 col-lg-2">
-                    <label class="form-label fw-semibold small mb-1" for="ra-to">DOS to</label>
-                    <input type="date" id="ra-to" name="dosTo" class="form-control form-control-sm" value="@Model.DefaultTo.ToString("yyyy-MM-dd")" />
-                </div>
-
-                <div class="col-lg-3 d-flex gap-2 align-items-center">
-                    <button type="submit" id="ra-generate" class="btn btn-primary btn-sm">
-                        <i class="bi bi-gear-wide-connected"></i> Generate dashboard
-                    </button>
-                    <div class="form-check small mb-0" title="Rebuild even if the same dashboard was built earlier today">
-                        <input class="form-check-input" type="checkbox" id="ra-refresh" name="refresh" value="true" />
-                        <label class="form-check-label" for="ra-refresh">Rebuild</label>
-                    </div>
-                </div>
-
-                <div class="col-12">
-                    <div id="ra-build-status" class="ra-status small text-muted">
-                        Choose the source and date-of-service window, then generate. Larger windows take longer: every claim in the window is
-                        loaded so each page can be filtered in the browser.
-                    </div>
-                </div>
-            </form>
-        </div>
-    </div>
-
-    @if (Model.Recent.Count > 0)
-    {
-        <div class="card shadow-sm mb-3" id="ra-recent">
-            <div class="card-header bg-white fw-semibold">Custom dashboards for @Model.LabDisplayName <span class="badge text-bg-secondary ms-2">Admin</span></div>
-            <div class="table-responsive">
-                <table class="table table-sm table-hover mb-0 align-middle">
-                    <thead class="table-light">
-                        <tr><th>Built</th><th>Source</th><th>DOS window</th><th class="text-end">Claims</th><th class="text-end">Lines</th><th>By</th><th></th></tr>
-                    </thead>
-                    <tbody>
-                        @foreach (var m in Model.Recent)
-                        {
-                            <tr>
-                                <td class="text-nowrap">@m.GeneratedOnUtc.ToLocalTime().ToString("MMM d, h:mm tt")</td>
-                                <td>@m.SourceLabel</td>
-                                <td class="text-nowrap">@((m.DosFrom ?? m.DataDosMin)?.ToString("MM/dd/yyyy")) – @((m.DosTo ?? m.DataDosMax)?.ToString("MM/dd/yyyy"))</td>
-                                <td class="text-end">@m.Claims.ToString("N0")</td>
-                                <td class="text-end">@m.Lines.ToString("N0")</td>
-                                <td>@m.GeneratedBy</td>
-                                <td class="text-end text-nowrap">
-                                    <button type="button" class="btn btn-link btn-sm p-0 me-2 ra-use" data-token="@m.Token"
-                                            data-label="Custom · @m.SourceLabel · @m.Claims.ToString("N0") claims">Use</button>
-                                    <a class="btn btn-link btn-sm p-0" href="@Url.Content($"~/RevenueAnalysis/Download/{m.Token}")">Download</a>
-                                    @if (Model.DeletableTokens.Contains(m.Token))
-                                    {
-                                        <button type="button" class="btn btn-link btn-sm p-0 ms-2 text-danger ra-delete" data-token="@m.Token">Delete</button>
-                                    }
-                                </td>
-                            </tr>
-                        }
-                    </tbody>
-                </table>
-            </div>
-        </div>
-    }
-}
-
 @section Scripts {
 <script nonce='@Context.Items["CspNonce"]'>
 (function () {
     const weeklyUrl = id => '@Url.Content("~/RevenueAnalysis/Weekly/")' + id;
     const weeklyDownloadUrl = id => '@Url.Content("~/RevenueAnalysis/WeeklyDownload/")' + id;
-    const customUrl = token => '@Url.Content("~/RevenueAnalysis/Page/")' + token;
-    const customDownloadUrl = token => '@Url.Content("~/RevenueAnalysis/Download/")' + token;
-    const antiForgery = document.querySelector('input[name="__RequestVerificationToken"]').value;
+    // One window for the whole dashboard: every page, and every week, opens in it.
+    const WINDOW_NAME = 'lrn-revenue-analysis';
 
     const status = document.getElementById('ra-status');
-    const tiles = [...document.querySelectorAll('.ra-tile')];
-    const openAll = document.getElementById('ra-open-all');
+    const pageButtons = [...document.querySelectorAll('.ra-tile')];
     const download = document.getElementById('ra-download');
     const current = document.getElementById('ra-current');
     const warnings = document.getElementById('ra-warnings');
-    // The dashboard the page tiles open: { key, url, downloadUrl } - a weekly one (w<id>) or an admin's custom one (its token).
-    let selected = null;
+    let selected = null;   // { id, url, downloadUrl }
 
     const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    const parseList = s => { try { return JSON.parse(s || '[]'); } catch { return []; } };
 
-    function setStatus(el, html, cls) {
-        if (!el) return;
-        el.className = 'ra-status small ' + (cls || 'text-muted') + (el === status ? ' mt-2' : '');
-        el.innerHTML = html;
+    function setStatus(html, cls) {
+        status.className = 'ra-status small ' + (cls || 'text-muted');
+        status.innerHTML = html;
     }
 
-    function select(sel, label, warn) {
-        selected = sel;
-        tiles.forEach(b => b.disabled = false);
-        openAll.disabled = false;
+    function select(id, label, warn) {
+        selected = { id, url: weeklyUrl(id), downloadUrl: weeklyDownloadUrl(id) };
+        pageButtons.forEach(b => b.disabled = false);
         download.classList.remove('disabled');
         download.removeAttribute('aria-disabled');
-        download.href = sel.downloadUrl;
+        download.href = selected.downloadUrl;
         current.textContent = label || '';
         warnings.innerHTML = (warn || []).map(w => '<div><i class="bi bi-exclamation-triangle"></i> ' + esc(w) + '</div>').join('');
         document.querySelectorAll('tr[data-weekly-row]').forEach(tr =>
-            tr.classList.toggle('ra-selected', 'w' + tr.dataset.weeklyRow === sel.key));
+            tr.classList.toggle('ra-selected', tr.dataset.weeklyRow === String(id)));
     }
 
-    function clearSelection(message) {
-        selected = null;
-        tiles.forEach(b => b.disabled = true);
-        openAll.disabled = true;
-        download.classList.add('disabled');
-        download.setAttribute('aria-disabled', 'true');
-        download.href = '#';
-        current.textContent = message;
-        warnings.innerHTML = '';
-        document.querySelectorAll('tr.ra-selected').forEach(tr => tr.classList.remove('ra-selected'));
-    }
-
-    const weekly = id => ({ key: 'w' + id, url: weeklyUrl(id), downloadUrl: weeklyDownloadUrl(id) });
-    const custom = token => ({ key: token, url: customUrl(token), downloadUrl: customDownloadUrl(token) });
-
-    // Each page gets its own named window, so opening Payer and then Denial gives two windows side by side;
-    // opening the same page again brings its window back rather than stacking duplicates.
+    // Same window name each time: the first call opens the window, later ones move it to another page (only the
+    // #page changes, so the dashboard switches page without loading again) or to another week.
     function openPage(page) {
-        if (!selected) return null;
-        const w = window.open(selected.url + '#' + page, 'lrn-ra-' + selected.key.slice(0, 12) + '-' + page,
+        if (!selected) return;
+        const w = window.open(selected.url + '#' + (page || 'overview'), WINDOW_NAME,
             'popup=yes,width=1440,height=900,resizable=yes,scrollbars=yes');
-        if (w) w.focus();
-        return w;
+        if (w) { w.focus(); setStatus(''); }
+        else setStatus('Your browser blocked the dashboard window. Allow pop-ups for this site and try again.', 'text-warning');
     }
 
-    tiles.forEach(b => b.addEventListener('click', () => openPage(b.dataset.page)));
-    openAll.addEventListener('click', () => {
-        let blocked = 0;
-        tiles.forEach(b => { if (!openPage(b.dataset.page)) blocked++; });
-        if (blocked) setStatus(status, 'Your browser blocked ' + blocked + ' window(s). Allow pop-ups for this site, or open the pages one at a time.', 'text-warning');
-    });
+    pageButtons.forEach(b => b.addEventListener('click', () => openPage(b.dataset.page)));
 
-    const parseList = s => { try { return JSON.parse(s || '[]'); } catch { return []; } };
-    const weeklyButtons = [...document.querySelectorAll('.ra-use-weekly')];
-    weeklyButtons.forEach(b => b.addEventListener('click', () => {
-        select(weekly(b.dataset.id), b.dataset.label, parseList(b.dataset.warnings));
-        setStatus(status, '');
+    const weekButtons = [...document.querySelectorAll('.ra-open-week')];
+    weekButtons.forEach(b => b.addEventListener('click', () => {
+        select(b.dataset.id, b.dataset.label, parseList(b.dataset.warnings));
+        openPage('overview');
     }));
-    // The newest week is ready to open as soon as the page loads.
-    if (weeklyButtons.length) {
-        const b = weeklyButtons[0];
-        select(weekly(b.dataset.id), b.dataset.label, parseList(b.dataset.warnings));
+
+    // The newest week is ready as soon as the page loads (nothing opens until the user asks).
+    if (weekButtons.length) {
+        const b = weekButtons[0];
+        select(b.dataset.id, b.dataset.label, parseList(b.dataset.warnings));
     }
-
-    // ---- admin: rebuild a weekly dashboard (LRN.SnapshotGenerator picks the request up on its next poll)
-    document.querySelectorAll('.ra-rebuild').forEach(b => b.addEventListener('click', async () => {
-        const regenerate = b.dataset.regenerate === 'true';
-        if (!confirm(regenerate
-            ? 'Build this week\'s dashboard again with NEW AI Key Insights? This makes about 10 AI calls.'
-            : 'Build this week\'s dashboard again? Its stored AI Key Insights are kept (no AI calls).')) return;
-        b.disabled = true;
-        try {
-            const res = await fetch('@Url.Action("RebuildWeekly")', {
-                method: 'POST',
-                headers: { 'Accept': 'application/json', 'RequestVerificationToken': antiForgery },
-                body: new URLSearchParams({ id: b.dataset.id, regenerate: String(regenerate) })
-            });
-            const r = await res.json();
-            if (!r.ok) throw new Error(r.error || 'The rebuild could not be requested.');
-            setStatus(status, '<i class="bi bi-check-circle"></i> ' + esc(r.message), 'text-success');
-        } catch (err) {
-            setStatus(status, '<i class="bi bi-x-circle"></i> ' + esc(err.message), 'text-danger');
-        } finally {
-            b.disabled = false;
-        }
-    }));
-
-    // ---- admin: custom dashboards
-    const form = document.getElementById('ra-form');
-    if (!form) return;
-    const buildStatus = document.getElementById('ra-build-status');
-    const genBtn = document.getElementById('ra-generate');
-
-    document.querySelectorAll('.ra-use').forEach(b => b.addEventListener('click', () => {
-        select(custom(b.dataset.token), b.dataset.label, []);
-        setStatus(status, 'Using a custom dashboard built earlier. Open any page above.', 'text-success');
-    }));
-
-    document.querySelectorAll('.ra-delete').forEach(b => b.addEventListener('click', async () => {
-        if (!confirm('Delete this custom dashboard? Files already downloaded are not affected.')) return;
-        b.disabled = true;
-        try {
-            const res = await fetch('@Url.Action("Delete")', {
-                method: 'POST',
-                headers: { 'Accept': 'application/json', 'RequestVerificationToken': antiForgery },
-                body: new URLSearchParams({ token: b.dataset.token })
-            });
-            const r = await res.json();
-            if (!r.ok) throw new Error(r.error || r.message || 'The dashboard could not be deleted.');
-            if (selected && selected.key === b.dataset.token) clearSelection('Choose a weekly dashboard to open its pages.');
-            b.closest('tr').remove();
-            const card = document.getElementById('ra-recent');
-            if (!card.querySelector('tbody tr')) card.remove();
-            setStatus(buildStatus, 'Dashboard deleted.', 'text-success');
-        } catch (err) {
-            b.disabled = false;
-            setStatus(buildStatus, '<i class="bi bi-x-circle"></i> ' + esc(err.message), 'text-danger');
-        }
-    }));
-
-    async function poll(jobId) {
-        const res = await fetch('@Url.Action("Status")?id=' + encodeURIComponent(jobId), { headers: { 'Accept': 'application/json' } });
-        const s = await res.json();
-        if (s.state === 'done') {
-            const m = s.meta || {};
-            const label = 'Custom · ' + (m.source || '') + ' · DOS ' + (m.dos || '') + ' · ' + Number(m.claims || 0).toLocaleString() + ' claims';
-            select(custom(s.token), label, m.warnings);
-            setStatus(buildStatus, '<i class="bi bi-check-circle"></i> ' + esc(s.message) + (m.sizeMb ? ' Page size ' + m.sizeMb + ' MB.' : '') +
-                ' Open its pages from Dashboard pages above.', 'text-success');
-            genBtn.disabled = false;
-            return;
-        }
-        if (s.state === 'failed' || s.state === 'missing') {
-            setStatus(buildStatus, '<i class="bi bi-x-circle"></i> ' + esc(s.error || s.message), 'text-danger');
-            genBtn.disabled = false;
-            return;
-        }
-        setStatus(buildStatus, '<span class="spinner-border spinner-border-sm me-2"></span>' + esc(s.message));
-        setTimeout(() => poll(jobId).catch(onError), 2000);
-    }
-
-    function onError(e) {
-        setStatus(buildStatus, '<i class="bi bi-x-circle"></i> The dashboard service did not respond: ' + esc(e && e.message), 'text-danger');
-        genBtn.disabled = false;
-    }
-
-    form.addEventListener('submit', async e => {
-        e.preventDefault();
-        const body = new URLSearchParams(new FormData(form));
-        if (!document.getElementById('ra-refresh').checked) body.delete('refresh');
-        genBtn.disabled = true;
-        setStatus(buildStatus, '<span class="spinner-border spinner-border-sm me-2"></span>Starting…');
-        try {
-            const res = await fetch('@Url.Action("Generate")', {
-                method: 'POST',
-                headers: { 'Accept': 'application/json', 'RequestVerificationToken': antiForgery },
-                body
-            });
-            const r = await res.json();
-            if (!r.ok) { setStatus(buildStatus, '<i class="bi bi-x-circle"></i> ' + esc(r.error), 'text-danger'); genBtn.disabled = false; return; }
-            await poll(r.jobId);
-        } catch (err) { onError(err); }
-    });
 })();
 </script>
 }

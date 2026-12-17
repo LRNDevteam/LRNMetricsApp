@@ -5,7 +5,7 @@ namespace LRN.SnapshotGenerator.RevenueAnalysis;
 
 /// <summary>
 /// Teams messages of the weekly Revenue Analysis build (RevenueAnalysisWeekly:TeamsAlerts, and Notifications:Teams with
-/// its webhook from the vault): a week whose AI Key Insights are partial or missing, a rebuild that failed. Messages
+/// its webhook from the vault): a week whose AI Key Insights are partial or missing. Messages
 /// carry lab, week, run and outcome kinds only, never figures or model text. Sending never fails the build.
 /// </summary>
 public sealed class RevenueAnalysisAlerts
@@ -27,24 +27,17 @@ public sealed class RevenueAnalysisAlerts
     }
 
     /// <summary>After a week was built for a lab with AI insights on: says so when they are not all there.</summary>
-    public Task InsightsAsync(string labKey, string weekFolder, string runId, string status, string? note, bool rebuild, CancellationToken ct)
+    public Task InsightsAsync(string labKey, string weekFolder, string runId, string status, string? note, CancellationToken ct)
     {
         if (status == "ok") return Task.CompletedTask;
         var what = status == "partial" ? "some pages show the standard insights" : "every page shows the standard insights";
         return SendAsync(
             $"Revenue Analysis {labKey}: AI Key Insights {status} for week {weekFolder}",
-            $"The {(rebuild ? "rebuilt" : "weekly")} dashboard of {labKey}, week {weekFolder} (run {runId}), was stored, but {what}.\n\n"
-            + $"Why: {note ?? "not recorded"}.\n\nAn admin can rebuild the week from LRN Metrics → Revenue Analysis (Rebuild + new AI).",
+            $"The weekly dashboard of {labKey}, week {weekFolder} (run {runId}), was stored, but {what}.\n\n"
+            + $"Why: {note ?? "not recorded"}.\n\nDashboards are built only when a week's master data is loaded: to build this "
+            + "week again with new AI insights, re-run the week's master file load (the new run is built on the next poll).",
             ct);
     }
-
-    /// <summary>An admin rebuild that did not happen (failed every try, or could not be done).</summary>
-    public Task RebuildAsync(string labName, string? weekFolder, long snapshotRunId, string status, string message, CancellationToken ct) =>
-        SendAsync(
-            $"Revenue Analysis {labName}: rebuild {status.ToLowerInvariant()}",
-            $"The requested rebuild of {labName}{(weekFolder is null ? "" : ", week " + weekFolder)} (snapshot run {snapshotRunId}) was {status.ToLowerInvariant()}: "
-            + $"{message}\n\nThe week's previous dashboard is still in place.",
-            ct);
 
     private async Task SendAsync(string title, string message, CancellationToken ct)
     {

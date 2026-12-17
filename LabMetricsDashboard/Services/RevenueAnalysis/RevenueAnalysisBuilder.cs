@@ -125,9 +125,8 @@ public sealed record RevenueAnalysisBuildResult
 
 /// <summary>
 /// Builds one Revenue Analysis page: fills <see cref="RevenueAnalysisDataset"/> from a row source and
-/// writes the page, gzip-compressed, to the caller's stream. Shared by the admin's on-demand build
-/// (<see cref="RevenueAnalysisService"/>, live database or snapshot) and the weekly build in
-/// LRN.SnapshotGenerator (snapshot Parquet only). It keeps no state and stores nothing.
+/// writes the page, gzip-compressed, to the caller's stream. Used by the weekly build in
+/// LRN.SnapshotGenerator (the week's snapshot Parquet), the only place pages are built. It keeps no state and stores nothing.
 /// </summary>
 public static class RevenueAnalysisBuilder
 {

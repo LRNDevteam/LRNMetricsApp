@@ -30,13 +30,26 @@ public sealed class RevenueAnalysisWeeklyPages
     }
 
     /// <summary>The lab's weekly pages, newest week first. Null when the snapshot index is not installed.</summary>
-    public async Task<IReadOnlyList<RevenueAnalysisWeeklyRow>?> ListForLabAsync(string labKey, string? labDisplayName, int weeks, CancellationToken ct)
-    {
-        var rows = await _index.GetRevenueAnalysisWeeksAsync(weeks, ct);
-        return rows?
-            .Where(w => RevenueAnalysisService.LabMatches(w.LabName, labKey, labDisplayName))
+    public async Task<IReadOnlyList<RevenueAnalysisWeeklyRow>?> ListForLabAsync(string labKey, string? labDisplayName, int weeks, CancellationToken ct) =>
+        ForLab(await ListAllAsync(weeks, ct), labKey, labDisplayName);
+
+    /// <summary>Every lab's weekly pages (each lab's newest <paramref name="weeks"/>). Null when the snapshot index is not installed.</summary>
+    public Task<IReadOnlyList<RevenueAnalysisWeeklyRow>?> ListAllAsync(int weeks, CancellationToken ct) =>
+        _index.GetRevenueAnalysisWeeksAsync(weeks, ct);
+
+    /// <summary>One lab's rows of <see cref="ListAllAsync"/>, newest week first.</summary>
+    public static IReadOnlyList<RevenueAnalysisWeeklyRow>? ForLab(IReadOnlyList<RevenueAnalysisWeeklyRow>? rows, string labKey, string? labDisplayName) =>
+        rows?
+            .Where(w => LabMatches(w.LabName, labKey, labDisplayName))
             .OrderByDescending(w => w.SnapshotDate)
             .ToList();
+
+    /// <summary>True when a snapshot run's lab name is the given lab (same normalisation as the Report Board).</summary>
+    public static bool LabMatches(string? snapshotLabName, string labKey, string? labDisplayName)
+    {
+        var token = ReportCatalog.LabToken(snapshotLabName);
+        return token.Length > 0
+               && (token == ReportCatalog.LabToken(labKey) || token == ReportCatalog.LabToken(labDisplayName));
     }
 
     /// <summary>The index entry of a weekly page, or null when <paramref name="snapshotFileId"/> is not one (or is gone).</summary>

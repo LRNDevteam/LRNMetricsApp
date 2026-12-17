@@ -107,6 +107,28 @@ public sealed class WorkflowJwtIssuer
         });
     }
 
+    /// <summary>Role of <see cref="CreateBackgroundServiceToken"/> tokens.</summary>
+    public const string BackgroundServiceRole = "LRN Background Service";
+
+    /// <summary>
+    /// A ten-minute token for LRN Metrics' own background jobs (the Denial Dashboard snapshot scheduler), which
+    /// call LRN.ReportsApi with no signed-in user. sub "0": it is no user, and carries no labs.
+    /// </summary>
+    public string CreateBackgroundServiceToken(string serviceName)
+    {
+        var now = DateTimeOffset.UtcNow;
+        return Sign(new Dictionary<string, object?>
+        {
+            ["iss"] = _configuration["DenialWorkflowAuth:Issuer"] ?? "LRNMetrics",
+            ["aud"] = _configuration["DenialWorkflowAuth:Audience"] ?? "LRNReportsApi",
+            ["sub"] = "0",
+            ["name"] = serviceName,
+            ["roles"] = new[] { BackgroundServiceRole },
+            ["iat"] = now.ToUnixTimeSeconds(),
+            ["exp"] = now.AddMinutes(10).ToUnixTimeSeconds()
+        });
+    }
+
     private string Sign(Dictionary<string, object?> payload)
     {
         var key = _configuration["DenialWorkflowAuth:JwtSigningKey"] ?? string.Empty;

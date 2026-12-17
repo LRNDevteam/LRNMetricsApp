@@ -25,7 +25,7 @@ public sealed class RevenueAnalysisWeeklyOptions
 
     /// <summary>
     /// Post to the Teams channel of Notifications:Teams (its WebhookUrl from the vault, as the master file processor's)
-    /// when a week's AI insights are partial or missing, and when an admin rebuild fails. Needs
+    /// when a week's AI insights are partial or missing. Needs
     /// Notifications:Teams:Enabled as well.
     /// </summary>
     public bool TeamsAlerts { get; set; } = true;

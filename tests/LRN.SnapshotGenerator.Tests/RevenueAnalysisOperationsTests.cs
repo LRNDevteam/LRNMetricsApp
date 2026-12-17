@@ -8,7 +8,7 @@ using static LRN.SnapshotGenerator.Tests.RevenueInsightFixtures;
 
 namespace LRN.SnapshotGenerator.Tests;
 
-/// <summary>Step 9: weekly token budget, a rebuild that keeps the stored insights, Teams alerts.</summary>
+/// <summary>Step 9: weekly token budget and Teams alerts.</summary>
 public class RevenueAnalysisOperationsTests
 {
     private static readonly RevenueInsightPrompt Prompt = new("SYSTEM PROMPT", "sha256:0123456789abcdef", "test");
@@ -38,19 +38,6 @@ public class RevenueAnalysisOperationsTests
         if (r.Schema?.Name == "revenue_insights_summary")
             return SummaryAnswer(input["page_results"]!.AsArray().Select(p => (string)p!["page_id"]!).Take(2).ToArray());
         return PageAnswer(PageEntry((string)input["pages"]![0]!["page_id"]!));
-    }
-
-    /// <summary>The fixture snapshot with one page's figures changed (as after a fix in the dashboard's logic).</summary>
-    private static RevenueAnalysisSnapshot Changed(string pageId)
-    {
-        var ids = RevenueAnalysisSnapshotExtractor.PageIds;
-        var root = new JsonObject
-        {
-            ["dashboard"] = "Cove Revenue Analysis · LRN",
-            ["filter_context"] = JsonNode.Parse(FilterContext),
-            ["pages"] = new JsonArray(ids.Select(id => JsonNode.Parse(id == pageId ? PageSnapshot(id).Replace("$7,799,208", "$6,100,000") : PageSnapshot(id))).ToArray()),
-        };
-        return RevenueAnalysisSnapshotExtractor.Read(root.ToJsonString(), ids, []);
     }
 
     // ---- weekly token budget
@@ -110,115 +97,25 @@ public class RevenueAnalysisOperationsTests
         Assert.Null(calls.AskedSince);
     }
 
-    // ---- rebuild keeping the stored insights
-
-    private static async Task<string> StoredInsights()
-    {
-        var (stage, _) = Stage(Options());
-        return (await stage.RunAsync("page.html.gz", Context, CancellationToken.None)).StoreJson!;
-    }
-
-    [Fact]
-    public async Task Keeping_the_stored_insights_makes_no_call_and_keeps_every_page_that_still_matches()
-    {
-        var stored = await StoredInsights();
-        var (stage, calls) = Stage(Options());
-
-        var output = await stage.ReuseAsync("page.html.gz", stored, Context, CancellationToken.None);
-
-        Assert.Equal("ok", output.Status);
-        Assert.Equal(0, calls.Requests);
-        Assert.Null(output.StoreJson);       // the stored files stay the record of the calls
-        Assert.Null(output.SnapshotGzip);
-        var embed = JsonNode.Parse(output.EmbedJson!)!;
-        Assert.Equal(9, embed["pages"]!.AsArray().Count);
-        Assert.NotNull(embed["account_summary"]);
-        var manifest = embed["manifest"]!;
-        Assert.Equal((string?)JsonNode.Parse(stored)!["manifest"]!["generated_utc"], (string?)manifest["generated_utc"]);
-        Assert.Null(manifest["run_id"]);     // the page carries no run details
-        Assert.StartsWith("kept the AI insights generated ", output.Note);
-    }
-
-    [Fact]
-    public async Task A_page_whose_figures_changed_shows_its_own_insights_after_the_rebuild()
-    {
-        var stored = await StoredInsights();
-        var (stage, _) = Stage(Options(), snapshot: () => Changed("payer"));
-
-        var output = await stage.ReuseAsync("page.html.gz", stored, Context, CancellationToken.None);
-
-        Assert.Equal("partial", output.Status);
-        var embed = JsonNode.Parse(output.EmbedJson!)!;
-        Assert.DoesNotContain(embed["pages"]!.AsArray(), p => (string?)p!["page_id"] == "payer");
-        Assert.Equal("fallback", (string?)embed["manifest"]!["pages"]!["payer"]);
-        Assert.Contains("payer: no longer matches the rebuilt page (figures", output.Note);
-        // The summary names only overview and trends, whose figures still match: it stays.
-        Assert.Equal("ok", (string?)embed["manifest"]!["account_summary"]);
-    }
-
-    [Fact]
-    public async Task A_summary_naming_a_page_that_no_longer_matches_goes_too()
-    {
-        var stored = JsonNode.Parse(await StoredInsights())!.AsObject();
-        stored["account_summary"]!["top_blockers"]![0]!["pages"] = new JsonArray("payer");
-        var (stage, _) = Stage(Options(), snapshot: () => Changed("payer"));
-
-        var output = await stage.ReuseAsync("page.html.gz", stored.ToJsonString(), Context, CancellationToken.None);
-
-        var embed = JsonNode.Parse(output.EmbedJson!)!;
-        Assert.Equal("fallback", (string?)embed["manifest"]!["account_summary"]);
-        Assert.Null(embed["account_summary"]);
-        Assert.Contains("account_summary: fallback", output.Note);
-    }
-
-    [Fact]
-    public async Task Pages_that_had_no_AI_insights_stay_without()
-    {
-        var stored = JsonNode.Parse(await StoredInsights())!.AsObject();
-        stored["pages"] = new JsonArray(stored["pages"]!.AsArray().Where(p => (string?)p!["page_id"] != "trends").Select(p => p!.DeepClone()).ToArray());
-        stored["manifest"]!["pages"]!["trends"] = "fallback";
-        var (stage, _) = Stage(Options());
-
-        var output = await stage.ReuseAsync("page.html.gz", stored.ToJsonString(), Context, CancellationToken.None);
-
-        Assert.Equal("partial", output.Status);
-        Assert.Equal("fallback", (string?)JsonNode.Parse(output.EmbedJson!)!["manifest"]!["pages"]!["trends"]);
-        Assert.Contains("trends: fallback", output.Note);
-    }
-
-    [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    [InlineData("{not json")]
-    [InlineData("{\"pages\":[]}")]
-    public async Task No_stored_insights_gives_none_without_reading_the_page(string? stored)
-    {
-        var (stage, calls) = Stage(Options());
-
-        var output = await stage.ReuseAsync("page.html.gz", stored, Context, CancellationToken.None);
-
-        Assert.Equal("none", output.Status);
-        Assert.Contains("rebuild with new AI insights", output.Note);
-        Assert.Equal(0, calls.Extracts);
-    }
-
     // ---- Teams alerts
 
     [Fact]
-    public async Task Partial_or_missing_insights_and_failed_rebuilds_are_posted_without_figures()
+    public async Task Partial_or_missing_insights_are_posted_without_figures()
     {
         var teams = new FakeTeams();
         var alerts = new RevenueAnalysisAlerts(teams, enabled: true, NullLogger.Instance);
 
-        await alerts.InsightsAsync("Cove", "12.04.2026 - 12.10.2026", "RUN-7", "ok", null, rebuild: false, CancellationToken.None);
-        await alerts.InsightsAsync("Cove", "12.04.2026 - 12.10.2026", "RUN-7", "partial", "trends: fallback (figures)", rebuild: false, CancellationToken.None);
-        await alerts.RebuildAsync("Cove", "12.04.2026 - 12.10.2026", 42, "Failed", "failed 3 time(s): storage unavailable", CancellationToken.None);
+        await alerts.InsightsAsync("Cove", "12.04.2026 - 12.10.2026", "RUN-7", "ok", null, CancellationToken.None);
+        await alerts.InsightsAsync("Cove", "12.04.2026 - 12.10.2026", "RUN-7", "partial", "trends: fallback (figures)", CancellationToken.None);
+        await alerts.InsightsAsync("Cove", "12.04.2026 - 12.10.2026", "RUN-7", "none", "the AI calls failed", CancellationToken.None);
 
         Assert.Equal(2, teams.Sent.Count);   // ok is not posted
         Assert.Equal("Revenue Analysis Cove: AI Key Insights partial for week 12.04.2026 - 12.10.2026", teams.Sent[0].Title);
         Assert.Contains("trends: fallback (figures)", teams.Sent[0].Message);
-        Assert.Contains("rebuild failed", teams.Sent[1].Title);
-        Assert.Contains("previous dashboard is still in place", teams.Sent[1].Message);
+        Assert.Contains("every page shows the standard insights", teams.Sent[1].Message);
+        // Nothing points at a rebuild in LRN Metrics: a week is only built when its master data is loaded.
+        Assert.All(teams.Sent, m => Assert.Contains("re-run the week's master file load", m.Message));
+        Assert.All(teams.Sent, m => Assert.DoesNotContain("Rebuild", m.Message));
     }
 
     [Fact]
@@ -226,14 +123,14 @@ public class RevenueAnalysisOperationsTests
     {
         var off = new FakeTeams();
         await new RevenueAnalysisAlerts(off, enabled: false, NullLogger.Instance)
-            .InsightsAsync("Cove", "w", "r", "none", "x", rebuild: false, CancellationToken.None);
+            .InsightsAsync("Cove", "w", "r", "none", "x", CancellationToken.None);
         Assert.Empty(off.Sent);
 
         var broken = new FakeTeams { Throw = true };
         await new RevenueAnalysisAlerts(broken, enabled: true, NullLogger.Instance)
-            .InsightsAsync("Cove", "w", "r", "none", "x", rebuild: false, CancellationToken.None);
+            .InsightsAsync("Cove", "w", "r", "none", "x", CancellationToken.None);
         await new RevenueAnalysisAlerts(null, enabled: true, NullLogger.Instance)
-            .RebuildAsync("Cove", null, 1, "Skipped", "x", CancellationToken.None);
+            .InsightsAsync("Cove", "w", "r", "none", "x", CancellationToken.None);
     }
 
     private sealed class FakeTeams : ITeamsNotifier

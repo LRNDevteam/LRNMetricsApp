@@ -680,15 +680,9 @@ builder.Services.AddSingleton<LabMetricsDashboard.Services.ReportSnapshots.IRepo
     LabMetricsDashboard.Services.ReportSnapshots.ReportPageSnapshotReader>();
 // Denial Insight upload / edit -> LRN.SnapshotGenerator snapshots the tab (LRNMaster.dbo.ReportSnapshotRequest).
 builder.Services.AddSingleton<IReportSnapshotRequestQueue, SqlReportSnapshotRequestQueue>();
-// Revenue Analysis: the report team's client dashboard built from a lab's Claim / Line Level data (live or a
-// weekly snapshot). Singleton: it owns the background build jobs and the generated-page store.
-builder.Services.AddSingleton<LabMetricsDashboard.Services.RevenueAnalysis.IRevenueAnalysisService,
-    LabMetricsDashboard.Services.RevenueAnalysis.RevenueAnalysisService>();
-// The weekly Revenue Analysis pages LRN.SnapshotGenerator builds (snapshot index + container; scoped: the index is).
+// Revenue Analysis: the weekly dashboards (with AI Key Insights) LRN.SnapshotGenerator builds when a lab's weekly
+// master data is loaded (snapshot index + container; scoped: the index is). The web app only lists and serves them.
 builder.Services.AddScoped<LabMetricsDashboard.Services.RevenueAnalysis.RevenueAnalysisWeeklyPages>();
-// Admin "Rebuild" of a weekly page -> LRN.SnapshotGenerator (LRNMaster.dbo.RevenueAnalysisRebuildRequest).
-builder.Services.AddSingleton<LabMetricsDashboard.Services.RevenueAnalysis.IRevenueAnalysisRebuildRequests,
-    LabMetricsDashboard.Services.RevenueAnalysis.SqlRevenueAnalysisRebuildRequests>();
 
 // ── Reimbursement Insights chat (Foundry agent via the ReimbursementAgentProxy App Service) ──
 // The browser posts to ReimbursementChatController on this origin and this app calls the proxy,
