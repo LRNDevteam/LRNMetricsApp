@@ -2120,6 +2120,14 @@ BEGIN
     -- An empty feed (e.g. mid-import) would otherwise flag every claim as "no longer in source".
     IF NOT EXISTS (SELECT TOP (1) 1 FROM dbo.ClaimLevelData)
         THROW 51004, 'dbo.ClaimLevelData is empty. Sync skipped so existing claims are not flagged as removed.', 1;
+    -- Master data from script 03 must be present: step 3d writes these template keys to ARWB_Claim
+    -- (FK_ARWB_Claim_WorkflowTemplate) and step 4 needs the queue taxonomy. A database whose ARWB
+    -- objects were copied schema-only has neither; stop with a clear message instead of an FK error.
+    IF EXISTS (SELECT 1 FROM (VALUES ('denied'), ('partial_payment'), ('non_responded')) k (TemplateKey)
+               WHERE NOT EXISTS (SELECT 1 FROM dbo.ARWB_WorkflowTemplate t WHERE t.TemplateKey = k.TemplateKey))
+       OR NOT EXISTS (SELECT 1 FROM dbo.ARWB_DenialCategoryTemplate)
+       OR NOT EXISTS (SELECT 1 FROM dbo.ARWB_ArQueue)
+        THROW 51005, 'AR Workbench master data is missing in this lab database (ARWB_WorkflowTemplate / ARWB_DenialCategoryTemplate / ARWB_ArQueue). Run 2_RUN_IN_EACH_LAB_DB_ARWB_Setup.sql in this database, then sync again.', 1;
 
     -- One sync at a time per lab database.
     DECLARE @Lock int;

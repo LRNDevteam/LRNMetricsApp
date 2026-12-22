@@ -1,0 +1,156 @@
+{
+  "type": "object",
+  "description": "Revenue Analysis Key Insights for ONE dashboard page (prompt Section 7). pages holds exactly one entry; account_summary is null.",
+  "properties": {
+    "schema_version": { "type": "string", "enum": [ "1.0" ] },
+    "dashboard": { "type": "string" },
+    "filter_context": {
+      "type": "object",
+      "properties": {
+        "date_filter": { "type": "string" },
+        "dimension_filters": { "type": "string" }
+      },
+      "required": [ "date_filter", "dimension_filters" ],
+      "additionalProperties": false
+    },
+    "pages": {
+      "type": "array",
+      "description": "Exactly one entry: the page_id received.",
+      "items": { "$ref": "#/$defs/page" }
+    },
+    "account_summary": {
+      "type": "null",
+      "description": "Always null for a single page."
+    }
+  },
+  "required": [ "schema_version", "dashboard", "filter_context", "pages", "account_summary" ],
+  "additionalProperties": false,
+  "$defs": {
+    "page": {
+      "type": "object",
+      "properties": {
+        "page_id": {
+          "type": "string",
+          "enum": [ "overview", "trends", "payer", "service", "cpt", "provider_clinic", "provider_referring", "claimstatus", "denial" ]
+        },
+        "nav_label": { "type": "string" },
+        "page_title": { "type": "string" },
+        "tab": { "type": [ "string", "null" ] },
+        "page_purpose": { "type": "string" },
+        "headline": { "type": "string" },
+        "key_metrics": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": { "type": "string" },
+              "value": { "type": "string" },
+              "what_it_represents": { "type": "string" },
+              "source": { "type": "string" }
+            },
+            "required": [ "label", "value", "what_it_represents", "source" ],
+            "additionalProperties": false
+          }
+        },
+        "sections": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "section_label": { "type": "string" },
+              "title": { "type": "string" },
+              "chart_id": { "type": [ "string", "null" ] },
+              "toggle_variants_used": { "type": "array", "items": { "type": "string" } },
+              "what_it_represents": { "type": "string" },
+              "trend": {
+                "type": "object",
+                "properties": {
+                  "direction": { "type": "string", "enum": [ "rising", "falling", "flat", "mixed", "not_applicable" ] },
+                  "summary": { "type": "string" }
+                },
+                "required": [ "direction", "summary" ],
+                "additionalProperties": false
+              },
+              "highest": { "type": "array", "description": "Up to 3.", "items": { "$ref": "#/$defs/ranked" } },
+              "lowest": { "type": "array", "description": "Up to 3.", "items": { "$ref": "#/$defs/ranked" } },
+              "insight": { "type": "string" },
+              "source": { "type": "string" }
+            },
+            "required": [ "section_label", "title", "chart_id", "toggle_variants_used", "what_it_represents", "trend", "highest", "lowest", "insight", "source" ],
+            "additionalProperties": false
+          }
+        },
+        "revenue_drivers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "text": { "type": "string" },
+              "figure": { "type": [ "string", "null" ] },
+              "source": { "type": "string" }
+            },
+            "required": [ "text", "figure", "source" ],
+            "additionalProperties": false
+          }
+        },
+        "revenue_blockers": {
+          "type": "array",
+          "description": "Ranked by displayed dollar amount, largest first; then by displayed claim count.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string", "description": "<page_id>-B1, <page_id>-B2, ..." },
+              "blocker": { "type": "string" },
+              "where_blocked": { "type": "string" },
+              "amount": { "type": [ "string", "null" ] },
+              "claims": { "type": [ "string", "null" ] },
+              "concentrated_in": { "type": [ "string", "null" ] },
+              "source": { "type": "string" }
+            },
+            "required": [ "id", "blocker", "where_blocked", "amount", "claims", "concentrated_in", "source" ],
+            "additionalProperties": false
+          }
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "blocker_id": { "type": "string" },
+              "action": { "type": "string" },
+              "trigger_signal": { "type": "string" }
+            },
+            "required": [ "blocker_id", "action", "trigger_signal" ],
+            "additionalProperties": false
+          }
+        },
+        "not_assessable": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "section": { "type": "string" },
+              "reason": { "type": "string" }
+            },
+            "required": [ "section", "reason" ],
+            "additionalProperties": false
+          }
+        },
+        "data_notes": { "type": "array", "items": { "type": "string" } }
+      },
+      "required": [ "page_id", "nav_label", "page_title", "tab", "page_purpose", "headline", "key_metrics", "sections",
+                    "revenue_drivers", "revenue_blockers", "actions", "not_assessable", "data_notes" ],
+      "additionalProperties": false
+    },
+    "ranked": {
+      "type": "object",
+      "properties": {
+        "item": { "type": "string" },
+        "value": { "type": "string" },
+        "metric": { "type": "string" }
+      },
+      "required": [ "item", "value", "metric" ],
+      "additionalProperties": false
+    }
+  }
+}

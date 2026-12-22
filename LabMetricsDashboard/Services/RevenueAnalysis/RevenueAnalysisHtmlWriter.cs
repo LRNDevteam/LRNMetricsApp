@@ -27,6 +27,12 @@ internal sealed class RevenueAnalysisWriteContext
 
     /// <summary>CPT / HCPCS -> CLFS short description.</summary>
     public IReadOnlyDictionary<string, string> CptDescriptions { get; init; } = new Dictionary<string, string>();
+
+    /// <summary>
+    /// The week's validated AI Key Insights (one JSON document, see the weekly build spec), or null for none:
+    /// the page then shows its own computed insights, as a custom build always does.
+    /// </summary>
+    public string? AiInsightsJson { get; init; }
 }
 
 /// <summary>
@@ -126,7 +132,31 @@ internal static class RevenueAnalysisHtmlWriter
         await using (var w = new Utf8JsonWriter(output, JsonOptions)) { WriteLineBlob(w, ordered); await w.FlushAsync(ct); }
         await WriteTextAsync(output, parts[2], ct);
         await WriteLineExportAsync(output, ordered, ctx.CptDescriptions, ct);
-        await WriteTextAsync(output, parts[3], ct);
+        // The AI insights slot comes after the line export; filled only here, after the split, so nothing the
+        // model wrote can be taken for one of the placeholders above.
+        await WriteTextAsync(output, parts[3].Replace("__LRN_AI_INSIGHTS__", ScriptSafeJson(ctx.AiInsightsJson), StringComparison.Ordinal), ct);
+    }
+
+    /// <summary>
+    /// The AI insights document rewritten for a &lt;script&gt; block: parsed, then written with the default
+    /// JavaScript encoder, which escapes &lt; &gt; &amp; ' and non-ASCII, so no text in it can close the block.
+    /// Null, blank or unreadable JSON gives an empty slot (the page then shows its own insights).
+    /// </summary>
+    internal static string ScriptSafeJson(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return "";
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return "";
+            using var ms = new MemoryStream();
+            using (var w = new Utf8JsonWriter(ms, JsonOptions)) doc.RootElement.WriteTo(w);
+            return Encoding.UTF8.GetString(ms.ToArray());
+        }
+        catch (JsonException)
+        {
+            return "";
+        }
     }
 
     // ---------------------------------------------------------------- per-claim derivations

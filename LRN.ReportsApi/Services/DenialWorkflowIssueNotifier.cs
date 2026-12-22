@@ -81,10 +81,14 @@ public sealed class DenialWorkflowIssueNotifier : IDenialWorkflowIssueNotifier
 
         var userName = FirstClaim(context, ClaimTypes.Name, "name", "preferred_username", "unique_name", "upn", ClaimTypes.Email, "email");
         var role = FirstClaim(context, ClaimTypes.Role, "role", "roles");
-        var page = $"{context.Request.Method} {context.Request.Path}{SanitizeQueryString(context.Request.QueryString.Value)}";
-        var errorFilePath = await SaveIssueTextFileAsync(correlationId, page, userName, role, action, exception, ct);
+        // HIPAA checklist CC-18: query values (claim ids, search text, tokens) and quoted row values in
+        // exception text never reach the issue file, the API log or Teams. Parameter names, the
+        // path, the exception type and the stack are kept - that is what fixing it needs.
+        var page = $"{context.Request.Method} {context.Request.Path}{LRN.ReportsApi.Security.PhiRedactor.RedactQueryValues(context.Request.QueryString.Value)}";
+        var redacted = LRN.ReportsApi.Security.PhiRedactor.Wrap(exception)!;
+        var errorFilePath = await SaveIssueTextFileAsync(correlationId, page, userName, role, action, redacted, ct);
 
-        _logger.LogError(exception,
+        _logger.LogError(redacted,
             "Denial workflow issue {CorrelationId}. Page: {Page}. User: {User}. Action: {Action}. Error file: {ErrorFilePath}",
             correlationId,
             page,
@@ -94,16 +98,6 @@ public sealed class DenialWorkflowIssueNotifier : IDenialWorkflowIssueNotifier
 
         await SendTeamsAlertAsync(correlationId, page, userName, role, action, errorFilePath, exception, ct);
         return new DenialWorkflowIssueReport(correlationId, errorFilePath);
-    }
-
-    private static string SanitizeQueryString(string? query)
-    {
-        if (string.IsNullOrWhiteSpace(query)) return string.Empty;
-        return Regex.Replace(
-            query,
-            @"(?i)(?<=[?&])([^=&]*(?:token|key|password|secret|authorization)[^=&]*)=[^&]*",
-            "$1=[REDACTED]",
-            RegexOptions.CultureInvariant);
     }
 
     private async Task<string?> SaveIssueTextFileAsync(string correlationId, string page, string userName, string role, string action, Exception exception, CancellationToken ct)
@@ -170,7 +164,7 @@ public sealed class DenialWorkflowIssueNotifier : IDenialWorkflowIssueNotifier
                             new { name = "Action", value = action },
                             new { name = "Error File", value = errorFilePath ?? "Unable to save issue text file" },
                             new { name = "Exception", value = exception.GetType().FullName ?? "Exception" },
-                            new { name = "Message", value = Truncate(exception.Message, 800) }
+                            new { name = "Message", value = Truncate(LRN.ReportsApi.Security.PhiRedactor.Scrub(exception.Message) ?? string.Empty, 800) }
                         },
                         markdown = true
                     }

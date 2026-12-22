@@ -200,10 +200,11 @@ button:focus-visible, a:focus-visible, select:focus-visible { outline: 2px solid
 
 .arwb-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
 .arwb-topbar {
-  display: flex; align-items: center; gap: 14px; padding: 14px 22px; border-bottom: 1px solid var(--border);
+  display: flex; align-items: center; gap: 14px; padding: 14px var(--page-gutter); border-bottom: 1px solid var(--border);
   background: var(--surface); position: sticky; top: 0; z-index: 30;
 }
-.arwb-topbar-title { min-width: 0; }
+.arwb-topbar-title { min-width: 0; flex: 1 1 auto; }
+.arwb-topbar-title h1, .arwb-view-subtitle { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .arwb-topbar-title h1 { font-size: 19px; margin: 0; }
 .arwb-view-subtitle { font-size: 12.5px; color: var(--ink-muted); margin-top: 2px; }
 .arwb-topbar-actions { margin-left: auto; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
@@ -216,7 +217,12 @@ button:focus-visible, a:focus-visible, select:focus-visible { outline: 2px solid
 .arwb-u-name { font-weight: 700; font-size: 12.5px; }
 .arwb-u-role { font-size: 10.5px; color: var(--ink-muted); }
 
-.arwb-view-container { padding: 20px 22px 60px; max-width: 1480px; width: 100%; }
+/* Page gutter: one fluid value shared by the topbar and the page, so the title, the buttons and
+   every card line up on the same left and right edges at any width (14px on a phone, up to 32px
+   on a wide monitor). The page fills the whole width beside the menu, and the full width when the
+   menu is hidden, instead of stopping at a fixed max-width and leaving an empty band on the right. */
+:root { --page-gutter: clamp(14px, 1.6vw, 32px); }
+.arwb-view-container { padding: 20px var(--page-gutter) 60px; width: 100%; min-width: 0; flex: 1 1 auto; }
 
 .arwb-icon-btn { background: none; border: none; cursor: pointer; color: var(--ink-2); padding: 4px 8px; border-radius: 6px; display: inline-flex; align-items: center; }
 .arwb-icon-btn:hover { background: var(--surface-2); }
@@ -248,7 +254,7 @@ button:focus-visible, a:focus-visible, select:focus-visible { outline: 2px solid
 .arwb-panel-head, .arwb-card-head { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 14px 18px; border-bottom: 1px solid var(--border-soft); color: var(--ink-2); }
 .arwb-panel-head h3 { font-size: 14.5px; margin: 0; color: var(--ink); }
 .arwb-card-sub { font-size: 11.5px; color: var(--ink-muted); font-weight: 500; }
-.arwb-panel-head-actions { margin-left: auto; display: flex; gap: 8px; }
+.arwb-panel-head-actions { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px; }
 .arwb-section { margin-bottom: 16px; }
 
 .arwb-grid { display: grid; gap: 14px; }
@@ -644,13 +650,40 @@ table.arwb-data-table tbody tr.arwb-row-quarantined td { color: var(--critical);
   .arwb-sidebar.open { transform: translateX(0); }
   .arwb-only-mobile { display: inline-flex; }
   .arwb-sidebar-scrim { position: fixed; inset: 0; background: rgba(10,16,20,.4); z-index: 39; }
-  .arwb-view-container { padding: 16px 14px 50px; }
-  .arwb-topbar { padding: 12px 14px; }
+  .arwb-view-container { padding-top: 16px; padding-bottom: 50px; }
+  .arwb-topbar { padding-top: 12px; padding-bottom: 12px; }
   table.arwb-data-table { min-width: 720px; }
+  /* Tables scroll sideways inside their card, never the whole page. */
+  .arwb-table-card, .arwb-panel, .arwb-card { min-width: 0; max-width: 100%; }
 }
 @media (max-width: 620px) {
-  /* The account chip shrinks to its avatar (it opens Change password), rather than disappearing. */
-  .arwb-client-scope, .arwb-user-chip-text { display: none; }
+  /* Phone: the title keeps its own row; the lab picker, bell and account sit on a second row, so
+     nothing is squeezed or hidden. Sign out stays in the account menu. */
+  .arwb-topbar { flex-wrap: wrap; row-gap: 8px; gap: 8px; }
+  .arwb-topbar-title { flex: 1 1 0; }
+  .arwb-topbar-title h1 { font-size: 16px; }
+  .arwb-view-subtitle { display: none; }
+  .arwb-topbar-actions { flex: 1 1 100%; justify-content: flex-end; gap: 6px; }
+  .arwb-client-scope { margin-right: auto; min-width: 0; }
+  .arwb-client-scope select { max-width: 11rem; }
+  .arwb-topbar-actions > .arwb-btn-ghost { display: none; }
+  /* The account chip shrinks to its avatar (it opens Change password and Sign out). */
+  .arwb-user-chip-text { display: none; }
+
+  /* Page header and card headers: the note on top, the actions full-width beneath it. */
+  .arwb-page-header { flex-direction: column; align-items: stretch; gap: 10px; }
+  .arwb-page-header > .arwb-panel-head-actions > .arwb-btn { flex: 1 1 auto; }
+  .arwb-panel-head, .arwb-card-head { padding: 12px 14px; }
+  .arwb-panel-head-actions, .arwb-card-head-actions { margin-left: 0; width: 100%; }
+  .arwb-table-toolbar, .arwb-filter-bar, .arwb-insight-source { padding-left: 14px; padding-right: 14px; }
+  .arwb-tabs { padding: 0 10px; }
+  .arwb-card { padding: 14px; }
+  .arwb-grid { gap: 10px; }
+  .arwb-grid-kpi { grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); }
+  .arwb-filters > div, .arwb-filter-bar .arwb-field { min-width: 0; flex: 1 1 140px; }
+  .arwb-table-wrap { max-height: 70vh; }
+  table.arwb-data-table { min-width: 640px; }
+  .arwb-modal-backdrop { padding: 4vh 10px 16px; }
 }
 
 /* Account menu on the user chip: Change password, Sign out. */
@@ -709,6 +742,10 @@ table.arwb-data-table tbody tr.arwb-row-quarantined td { color: var(--critical);
 .arwb-code-link:hover, .arwb-code-link:focus-visible { color: var(--accent); }
 .arwb-pre-line { white-space: pre-line; min-width: 220px; }
 .arwb-uploaded-insights td { vertical-align: top; }
+/* Long free-text columns get room to read across, so one wordy Action never turns a row into a
+   tall, narrow column of text. */
+.arwb-uploaded-insights td.arwb-pre-line { min-width: 280px; max-width: 460px; }
+.arwb-uploaded-insights td:nth-child(3) { min-width: 200px; max-width: 320px; }
 
 /* Claim header: Patient & Provider strip (from LineLevelData). */
 .arwb-patient-strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px 18px; margin-top: 14px; padding: 12px 14px; background: var(--surface-2); border: 1px solid var(--border-soft); border-radius: var(--radius-md); }

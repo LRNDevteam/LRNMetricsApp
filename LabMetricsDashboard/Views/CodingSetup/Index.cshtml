@@ -19,7 +19,7 @@
         <h4 class="mb-0"><i class="bi bi-gear"></i> Coding Setup</h4>
         <form method="get" asp-action="Index" class="d-flex align-items-center gap-2">
             <label class="form-label mb-0 fw-bold small">Lab:</label>
-            <select name="lab" class="form-select form-select-sm" style="min-width:180px" onchange="this.form.submit()">
+            <select name="lab" class="form-select form-select-sm" style="min-width:180px" data-autosubmit>
                 @foreach (var l in Model.AvailableLabs)
                 {
                     <option value="@l" selected="@(l == Model.LabName)">@l</option>
@@ -136,7 +136,7 @@
                         {
                             <form asp-action="Deactivate" asp-route-id="@firstId" asp-route-lab="@Model.LabName"
                                   method="post" class="d-inline"
-                                  onsubmit="return confirm('Deactivate all @g.RecordIds.Count record(s) in this group?');">
+                                  data-confirm="Deactivate all @g.RecordIds.Count record(s) in this group?">
                                 @Html.AntiForgeryToken()
                                 <button type="submit" class="btn btn-outline-danger btn-sm" title="Deactivate">
                                     <i class="bi bi-x-circle"></i>

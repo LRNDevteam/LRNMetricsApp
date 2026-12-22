@@ -115,7 +115,8 @@
       { "CsvHeader": "30 Bucket #", "SqlColumn": "Bucket30", "IncludeInHash": false },
       { "CsvHeader": "30 Bucket $", "SqlColumn": "Bucket30Amount", "IncludeInHash": false },
       { "CsvHeader": "60 Bucket #", "SqlColumn": "Bucket60", "IncludeInHash": false },
-      { "CsvHeader": "60 Bucket $", "SqlColumn": "Bucket60Amount", "IncludeInHash": false }
+      { "CsvHeader": "60 Bucket $", "SqlColumn": "Bucket60Amount", "IncludeInHash": false },
+      { "CsvHeader": "Billing Team Status", "SqlColumn": "BillingTeamStatus", "IncludeInHash": false }
     ]
   },
   "LineLevel": {

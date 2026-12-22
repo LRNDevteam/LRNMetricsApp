@@ -374,6 +374,44 @@ public sealed class MasterFileProcessorWorker : BackgroundService
 			var triggerType = rerun is null ? "Schedule" : fromUpload ? "Upload" : "Rerun";
 			var triggeredBy = rerun?.RequestedBy ?? Environment.UserName;
 
+			// A scheduled pass looks the file up BEFORE a Run ID is taken. When this exact version
+			// (same ETag) of the file has already failed validation, nothing about it has changed, so
+			// running it again would only fail the same way: a new Run ID, run log rows and the same
+			// Teams card every poll. It is skipped quietly instead, until the file is replaced on
+			// SharePoint (new ETag) or someone asks for a re-run. The lookup is reused below.
+			SharePointDownloader.LatestFileLookupResult? prefetchedLookup = null;
+			if (rerun is null && !useLabDatabase)
+			{
+				try
+				{
+					prefetchedLookup = await _sp.TryGetLatestFileForLabAsync(lab, runLocalNow.Year, ct);
+					var candidate = prefetchedLookup.File;
+					if (candidate is not null)
+					{
+						var previous = await _status.GetStatusAsync(candidate.LabId, candidate.ItemId, candidate.ETagKey, ct);
+						if (previous is { } prior && string.Equals(prior.Status, SchemaErrorStatus, StringComparison.OrdinalIgnoreCase))
+						{
+							var quietMsg = $"Lab {lab.LabId}: '{candidate.Name}' already failed validation and has not changed since; " +
+								"skipped without a new run or alert. Replace the file on SharePoint or request a re-run.";
+							_logger.LogInformation("{Message}", quietMsg);
+							_fileLog.Info(quietMsg);
+							continue;
+						}
+					}
+				}
+				catch (OperationCanceledException) when (ct.IsCancellationRequested)
+				{
+					throw;
+				}
+				catch (Exception ex)
+				{
+					// The pre-check is only an optimisation: the run below repeats the lookup and logs
+					// any failure against its own Run ID.
+					prefetchedLookup = null;
+					_fileLog.Warn($"Lab {lab.LabId}: pre-run file check failed, continuing with a normal run. {ex.Message}");
+				}
+			}
+
 			// One unique RunID per lab-run: R<YYYYMMDD><SHORT><NNNN>, e.g. R20260803CRT0001
 			// A re-run takes a NEW RunID rather than reusing the old one: the previous run's logs,
 			// tracker rows and error entries stay exactly as they were, and the two runs can be
@@ -408,6 +446,10 @@ public sealed class MasterFileProcessorWorker : BackgroundService
 			};
 
 			SharePointDownloader.SelectedFile? selected = null;
+
+			// What the status table said about this version of the file before this run overwrote it
+			// with IN_PROGRESS. Lets the failure path tell a repeat of the last error from a new one.
+			(string Status, string? StatusMessage)? previousFileStatus = null;
 			int stepSeq = 0;
 			StepLogRow? activeStep = null;
 			ModeMedianReportPublisher.ModeMedianPublishResult? modeMedianPublishResult = null;
@@ -484,7 +526,7 @@ public sealed class MasterFileProcessorWorker : BackgroundService
 				}
 				else
 				{
-					lookup = await _sp.TryGetLatestFileForLabAsync(lab, runLocalNow.Year, ct);
+					lookup = prefetchedLookup ?? await _sp.TryGetLatestFileForLabAsync(lab, runLocalNow.Year, ct);
 					selected = lookup.File;
 				}
 
@@ -711,6 +753,16 @@ public sealed class MasterFileProcessorWorker : BackgroundService
 					await TrySyncClientPaidFileAsync(lab, selected, clientPaidOutFolder, runCtx.RunId, ct);
 
 					continue;
+				}
+
+				try
+				{
+					previousFileStatus = await _status.GetStatusAsync(selected.LabId, selected.ItemId, selected.ETagKey, ct);
+				}
+				catch (Exception statusEx) when (statusEx is not OperationCanceledException)
+				{
+					// Only used to avoid a repeated alert; without it the alert is simply sent.
+					_fileLog.Warn($"Lab {lab.LabId}: could not read the previous file status. {statusEx.Message}");
 				}
 
 				await _status.UpsertStatusAsync(
@@ -948,7 +1000,9 @@ public sealed class MasterFileProcessorWorker : BackgroundService
 					await _status.UpsertStatusAsync(
 						selected.LabId, selected.DriveId, selected.ItemId, selected.ETagKey,
 						selected.Name, selected.SharePointPath, selected.LastModifiedUtc,
-						status: "ERROR",
+						// Not plain ERROR: a schema failure is a property of this version of the file,
+						// so the next scheduled pass skips it without a run (see the pre-run check).
+						status: SchemaErrorStatus,
 						statusMessage: msg,
 						processedAtUtc: null,
 						ct: ct,
@@ -1755,11 +1809,10 @@ message: $"imported; ModeMedian='{modeMedianOutPath}'; {outputUploadResult.Summa
 				runRow.Notes = $"Saved LineLevel='{lineOutPath}', ClaimLevel='{claimOutPath}', ModeMedian='{modeMedianOutPath}'. OutputUpload={outputUploadResult.Summary}."; await _processLog.CompleteRunAsync(runCtx, runRow, ct);
 				await NotifyCompletedAsync(
 							lab,
-							claimOutPath,
-							lineOutPath,
-							outputUploadResult.ClaimFile,
-							outputUploadResult.LineFile,
-							modeMedianPublishResult,
+							runCtx.RunId,
+							weekFolder,
+							limsMaster.LimsRows,
+							bulkOutcomes,
 							ct);
 			}
 			catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -1845,8 +1898,20 @@ message: $"imported; ModeMedian='{modeMedianOutPath}'; {outputUploadResult.Summa
 				_logger.LogError(ex, "Lab {LabId}: error processing SharePoint file.", lab.LabId);
 				_fileLog.Error($"Lab {lab.LabId}: error processing SharePoint file.", ex);
 
+				// These failures can clear up without the file changing (a LIMS file arriving, SharePoint
+				// recovering), so the file is still retried every poll - but the alert goes out once: the
+				// same error on the same version of the file was already posted to Teams.
+				// A re-run is an explicit request, so its outcome is always reported.
+				var alreadyAlerted = rerun is null
+					&& previousFileStatus is { } lastAttempt
+					&& string.Equals(lastAttempt.Status, "ERROR", StringComparison.OrdinalIgnoreCase)
+					&& string.Equals(lastAttempt.StatusMessage, ex.Message, StringComparison.Ordinal);
+
 				// Before the status and log writes below: one of them failing must not lose the alert.
-				await NotifyProcessingErrorAsync(lab, ex.Message, selected?.Name, selected?.SharePointPath, ct);
+				if (alreadyAlerted)
+					_fileLog.Info($"Lab {lab.LabId}: same error as the previous attempt on this file; Teams alert not repeated.");
+				else
+					await NotifyProcessingErrorAsync(lab, ex.Message, selected?.Name, selected?.SharePointPath, ct);
 
 				if (selected != null)
 				{
@@ -1959,13 +2024,20 @@ message: $"imported; ModeMedian='{modeMedianOutPath}'; {outputUploadResult.Summa
 		await TryUploadMasterProcessorLogAsync(runLocalNow, masterLogFolder, ct);
 	}
 
+	/// <summary>
+	/// File status for a version of a master file that failed schema validation. Unlike a plain
+	/// ERROR it is not retried by the schedule: the same bytes fail the same way, so the pre-run check
+	/// skips the file until it changes on SharePoint (new ETag) or a re-run clears the marker.
+	/// </summary>
+	private const string SchemaErrorStatus = "SCHEMA_ERROR";
+
 	private async Task NotifyProcessingErrorAsync(LabFileMap lab, string errorMessage, string? fileName, string? filePath, CancellationToken ct)
 	{
 		var title = "LRN : Master File Processor";
 
 		var parts = new List<string>
 		{
-			$"⚠️ Error while processing files for the {lab.LabName} lab."
+			$"⚠️ Error while processing files for the **{lab.LabName}** lab."
 		};
 
 		if (!string.IsNullOrWhiteSpace(fileName))
@@ -1974,77 +2046,79 @@ message: $"imported; ModeMedian='{modeMedianOutPath}'; {outputUploadResult.Summa
 		if (!string.IsNullOrWhiteSpace(filePath))
 			parts.Add($"📁 Source: {filePath}");
 
-		parts.Add($"❌ Error: {errorMessage}");
+		// A schema failure joins one message per level with " | "; each gets its own line so the
+		// level it is about stands out.
+		var errorLines = errorMessage
+			.Split(" | ", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+			.Select(EmphasizeLevelNames);
+		parts.Add("❌ Error: " + string.Join(Environment.NewLine + Environment.NewLine, errorLines));
 
 		await TrySendTeamNotificationAsync(title, string.Join(Environment.NewLine + Environment.NewLine, parts), ct);
 	}
 
+	/// <summary>
+	/// Teams card markdown: bolds the level an error message is about (Line Level / Claim Level at
+	/// the start of the message) and every standalone mention of LIMS. Sheet-name candidates later in
+	/// the message are left plain, so only the subject of the error is emphasized.
+	/// </summary>
+	private static string EmphasizeLevelNames(string message)
+	{
+		var text = Regex.Replace(message, @"^(LineLevel|Line Level)\b", "**Line Level**", RegexOptions.IgnoreCase);
+		text = Regex.Replace(text, @"^(ClaimLevel|Claim Level)\b", "**Claim Level**", RegexOptions.IgnoreCase);
+		return Regex.Replace(text, @"(?<![\w*])LIMS(?![\w*])", "**LIMS**");
+	}
+
+	/// <summary>
+	/// Teams message for a finished lab run. The run loads the LIMS master and the line/claim level
+	/// data into the lab's master tables (no files are handed out), so the card says which tables
+	/// were copied for which week under which Run ID.
+	/// </summary>
 	private async Task NotifyCompletedAsync(
-	LabFileMap lab,
-	string claimOutPath,
-	string lineOutPath,
-	SharePointPublishedFile? claimPublishedFile,
-	SharePointPublishedFile? linePublishedFile,
-	ModeMedianReportPublisher.ModeMedianPublishResult? modeMedianPublishResult,
-	CancellationToken ct)
+		LabFileMap lab,
+		string runId,
+		string weekFolder,
+		long? limsRows,
+		IReadOnlyList<LineClaimImportOutcome> bulkOutcomes,
+		CancellationToken ct)
 	{
 		var title = "LRN : Master File Processor";
 
-		var claimDownloadPath = ResolveNotificationUrl(claimPublishedFile, claimOutPath);
-		var lineDownloadPath = ResolveNotificationUrl(linePublishedFile, lineOutPath);
+		var lims = limsRows.HasValue
+			? $"✅ **LIMS Master**: copied ({limsRows.Value:N0} rows)"
+			: "⚠️ **LIMS Master**: not copied";
+		var claim = DescribeLoad("**Claim Level**", FileTypes.ClaimLevel, bulkOutcomes);
+		var line = DescribeLoad("**Line Level**", FileTypes.LineLevel, bulkOutcomes);
 
-		var medianDownloadPath = ResolvePublishedDownloadPath(
-			modeMedianPublishResult?.MedianSharePointStatus,
-			modeMedianPublishResult?.MedianLocalPath);
+		var allCopied = limsRows.HasValue
+			&& bulkOutcomes.All(o => o.Succeeded && !o.Skipped);
 
-		var modeDownloadPath = ResolvePublishedDownloadPath(
-			modeMedianPublishResult?.ModeSharePointStatus,
-			modeMedianPublishResult?.ModeLocalPath);
+		var headline = allCopied
+			? $"🟢 **{lab.LabName}**: **LIMS** master, **claim level** and **line level** data copied to master."
+			: $"🟡 **{lab.LabName}**: master copy finished with items needing attention.";
 
 		var lines = new List<string>
-	{
-		$"🟢 Files generated for the {lab.LabName} lab.",
-		"Please download the files from the links below:",
-		BuildDownloadLine("Claim Level", Path.GetFileName(claimOutPath), claimDownloadPath),
-		BuildDownloadLine("Line Level", Path.GetFileName(lineOutPath), lineDownloadPath)
-	};
-
-		if (!string.IsNullOrWhiteSpace(modeMedianPublishResult?.MedianLocalPath))
-			lines.Add(BuildDownloadLine("Median", Path.GetFileName(modeMedianPublishResult.MedianLocalPath), medianDownloadPath));
-
-		if (!string.IsNullOrWhiteSpace(modeMedianPublishResult?.ModeLocalPath))
-			lines.Add(BuildDownloadLine("Mode", Path.GetFileName(modeMedianPublishResult.ModeLocalPath), modeDownloadPath));
+		{
+			headline,
+			$"📅 Week: {weekFolder}",
+			$"🆔 Run ID: {runId}",
+			lims,
+			claim,
+			line
+		};
 
 		await TrySendTeamNotificationAsync(title, string.Join(Environment.NewLine + Environment.NewLine, lines), ct);
 	}
 
-	private static string ResolveNotificationUrl(SharePointPublishedFile? publishedFile, string fallbackLocalPath)
+	private static string DescribeLoad(string label, string fileType, IReadOnlyList<LineClaimImportOutcome> outcomes)
 	{
-		if (!string.IsNullOrWhiteSpace(publishedFile?.NotificationUrl))
-			return publishedFile.NotificationUrl!;
-
-		return fallbackLocalPath;
-	}
-
-	private static string BuildDownloadLine(string label, string fileName, string downloadPath)
-	{
-		if (Uri.TryCreate(downloadPath, UriKind.Absolute, out _))
-			return $"📄 {label}: [{fileName}]({downloadPath})";
-
-		return $"📄 {label}: {fileName}{Environment.NewLine}Path: {downloadPath}";
-	}
-
-	private static string ResolvePublishedDownloadPath(string? sharePointStatus, string? fallbackLocalPath)
-	{
-		const string uploadedUrlPrefix = "UPLOADED_URL -> ";
-
-		if (!string.IsNullOrWhiteSpace(sharePointStatus) &&
-			sharePointStatus.StartsWith(uploadedUrlPrefix, StringComparison.OrdinalIgnoreCase))
-		{
-			return sharePointStatus.Substring(uploadedUrlPrefix.Length).Trim();
-		}
-
-		return fallbackLocalPath ?? string.Empty;
+		var o = outcomes.FirstOrDefault(x => string.Equals(x.FileType, fileType, StringComparison.OrdinalIgnoreCase));
+		if (o is null)
+			return $"⚠️ {label}: not copied";
+		if (!o.Succeeded)
+			return $"❌ {label}: failed";
+		if (o.Skipped)
+			return $"⏭️ {label}: skipped";
+		return $"✅ {label}: copied ({o.RowsCopied:N0} rows)";
 	}
 
 	private static string CombineNotificationPath(string folderOrPath, string fileName)

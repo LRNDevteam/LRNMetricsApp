@@ -66,13 +66,22 @@ Send it as a bearer token on every data request:
 Authorization: Bearer <access_token>
 ```
 
-A missing, expired or invalid token returns **401** with a JSON body explaining which.
+A missing, expired or invalid token returns **401**. For security the body does not say which
+(LRN support can see the reason in the API log).
 
 ### Handling expiry
 
-`expires_in` is seconds (default one hour). **Cache the token and reuse it until it is close to
-expiry** — do not request a new one per call. Re-request when it has under ~5 minutes left, or when
-a call returns `401`. Repeated failed token requests will lock the client id out temporarily.
+`expires_in` is seconds (default one hour; always between 15 and 60 minutes). **Cache the token and
+reuse it until it is close to expiry** — do not request a new one per call. Re-request when it has
+under ~5 minutes left, or when a call returns `401`. Repeated failed token requests will lock the
+client id out temporarily, and more than 10 token requests a minute from one IP address return
+**429** (wait for the `Retry-After` seconds).
+
+### Secret rotation
+
+Client secrets are rotated **yearly** (HIPAA). Each client has a rotation date (`SecretExpiresUtc`);
+after it the old secret is refused like a wrong one. LRN contacts you with a new secret before the
+date. Other API calls are limited to 1,200 a minute per client and also return **429** past that.
 
 ### Worked example
 

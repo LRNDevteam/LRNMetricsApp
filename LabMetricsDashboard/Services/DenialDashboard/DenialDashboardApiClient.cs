@@ -246,10 +246,21 @@ public sealed class DenialDashboardApiClient : IDenialDashboardApiClient
     {
         EnsureBaseAddressConfigured();
 
-        var user = _httpContextAccessor.HttpContext?.User;
-        if (user?.Identity?.IsAuthenticated != true) return;
-        var tokenResult = await _jwtIssuer.CreateTokenAsync(user, cancellationToken);
-        _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", tokenResult.Token);
+        var context = _httpContextAccessor.HttpContext;
+        var user = context?.User;
+        if (user?.Identity?.IsAuthenticated == true)
+        {
+            var tokenResult = await _jwtIssuer.CreateTokenAsync(user, cancellationToken);
+            _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", tokenResult.Token);
+        }
+        else if (context is null)
+        {
+            // No request at all: a background job (DenialDashboardSnapshotScheduler). Without a token every call
+            // was rejected with 401, so it gets a short-lived service token instead. A web request from someone
+            // not signed in still sends none.
+            _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
+                _jwtIssuer.CreateBackgroundServiceToken("lrn-denial-dashboard-scheduler"));
+        }
     }
 
     private void EnsureBaseAddressConfigured()

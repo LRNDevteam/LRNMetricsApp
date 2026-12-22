@@ -22,7 +22,8 @@
       PredictedPaymentDate, PredictedDaysToPayment, DaysPastExpectedPayment, PayerStatus,
       OperationalStatus, WorkSubStatus, RejectionSource, RemarkCodes, WriteOffReason, BillingNote,
       AdditionalClaimInfo
-      LIMSMaster       AccessionedDate, IsDirectBillOrder, PrimaryGroupId, InsuranceType, FacilityID,
+      ClaimLevelData   BillingTeamStatus ('Billing Team Status', mapping V1.23, claim level only)
+      LIMSMaster      AccessionedDate, IsDirectBillOrder, PrimaryGroupId, InsuranceType, FacilityID,
                        RequisitionType, ReflexedPanels, BilledSystem
     Where PNC's sheet columns land in existing columns:
       'Policy ID' -> SubscriberId, 'Service Facility' -> Facility, 'Balance Due' -> OtherBalance,
@@ -220,6 +221,7 @@ BEGIN
         WriteOffReason                NVARCHAR(500)  NULL,   -- Write-Off Reason
         BillingNote                   NVARCHAR(MAX)  NULL,   -- Billing Note
         AdditionalClaimInfo           NVARCHAR(MAX)  NULL,   -- Additional Claim Info (Box 19)
+        BillingTeamStatus             NVARCHAR(500)  NULL,   -- Billing Team Status (V1.23, claim only)
         PRIMARY KEY CLUSTERED (RecordId ASC)
     );
     PRINT 'Created dbo.ClaimLevelData.';
@@ -267,6 +269,7 @@ IF COL_LENGTH('dbo.ClaimLevelData', 'RemarkCodes') IS NULL             ALTER TAB
 IF COL_LENGTH('dbo.ClaimLevelData', 'WriteOffReason') IS NULL          ALTER TABLE dbo.ClaimLevelData ADD WriteOffReason NVARCHAR(500) NULL;
 IF COL_LENGTH('dbo.ClaimLevelData', 'BillingNote') IS NULL             ALTER TABLE dbo.ClaimLevelData ADD BillingNote NVARCHAR(MAX) NULL;
 IF COL_LENGTH('dbo.ClaimLevelData', 'AdditionalClaimInfo') IS NULL     ALTER TABLE dbo.ClaimLevelData ADD AdditionalClaimInfo NVARCHAR(MAX) NULL;
+IF COL_LENGTH('dbo.ClaimLevelData', 'BillingTeamStatus') IS NULL       ALTER TABLE dbo.ClaimLevelData ADD BillingTeamStatus NVARCHAR(500) NULL;
 GO
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID('dbo.ClaimLevelData') AND name = 'IX_ClaimLevelData_ClaimID')

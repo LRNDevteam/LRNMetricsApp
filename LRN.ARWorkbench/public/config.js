@@ -14,6 +14,10 @@
                      which signs out of LRN Metrics and returns to that site's login page.
   loginUrl           Optional: blank = <lrnMetricsBaseUrl>/Account/Login.
 
+  Content Security Policy: the build only lets the app call the origins in VITE_CSP_CONNECT_SRC
+  (.env.production; today https://www.lrnanalytics.com). A URL here on any other host is blocked
+  by the browser until that origin is added there and the app is rebuilt.
+
   The publish script keeps an existing config.js in the target folder, so redeploying does not
   reset an environment's settings.
 */

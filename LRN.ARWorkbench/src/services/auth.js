@@ -69,9 +69,12 @@ export async function ensureJwt({ forceRefresh = false } = {}) {
       })
       .catch((error) => {
         if (error instanceof TypeError) {
+          // A network error: LRN Metrics is down, CORS refused this origin, or the build's Content
+          // Security Policy blocked the call (the console then shows "[AR Workbench CSP] Blocked").
           throw new Error(
-            `Cannot reach AuthToken at ${AUTH_TOKEN_URL}. For local debug, run LabMetricsDashboard on https://localhost:44351 ` +
-            'and add this origin (https://localhost:5174) to DenialWorkflowCors:AllowedOrigins in its appsettings.'
+            `Cannot reach AuthToken at ${AUTH_TOKEN_URL}. Check that LRN Metrics is running there, that this origin ` +
+            `(${window.location.origin}) is in DenialWorkflowCors:AllowedOrigins in its appsettings, and that ` +
+            `${new URL(AUTH_TOKEN_URL, window.location.href).origin} is in VITE_CSP_CONNECT_SRC of this build (see the browser console).`
           );
         }
         throw error;

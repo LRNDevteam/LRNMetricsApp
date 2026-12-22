@@ -59,6 +59,7 @@ public sealed class ArWorkbenchController : ControllerBase
     }
 
     [HttpGet("health")]
+    [Microsoft.AspNetCore.Authorization.AllowAnonymous]
     public IActionResult Health() => Ok("LRN.ReportsApi AR Workbench running");
 
     [HttpGet("labs")]

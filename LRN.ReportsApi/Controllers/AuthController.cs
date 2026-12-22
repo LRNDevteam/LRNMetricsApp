@@ -2,7 +2,9 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using LRN.ReportsApi.Security;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Options;
 
@@ -21,6 +23,8 @@ namespace LRN.ReportsApi.Controllers;
 /// </summary>
 [ApiController]
 [Route("api/auth")]
+[AllowAnonymous]
+[EnableRateLimiting(ApiRateLimiting.TokenPolicy)]
 public sealed class AuthController : ControllerBase
 {
     private readonly ExternalApiClientOptions _options;
@@ -87,6 +91,17 @@ public sealed class AuthController : ControllerBase
             return Unauthorized(new { error = "invalid_client", message = "Client id or secret is not valid." });
         }
 
+        // HIPAA checklist API-02: a client secret past its rotation date stops working. Same answer
+        // as a wrong secret, so the response does not reveal that the id is valid.
+        if (ExternalApiClientSecretPolicy.IsExpired(client, DateTime.UtcNow))
+        {
+            RecordFailure(clientId);
+            _logger.LogWarning(
+                "Token refused for client {ClientId} from {Ip}: its secret expired on {Expires:u}. Rotate it (--hash-secret) and set a new SecretExpiresUtc.",
+                clientId, RemoteIp(), client.SecretExpiresUtc);
+            return Unauthorized(new { error = "invalid_client", message = "Client id or secret is not valid." });
+        }
+
         var signingKey = _configuration["DenialWorkflowAuth:JwtSigningKey"] ?? string.Empty;
         if (signingKey.Length < 32)
         {
@@ -101,7 +116,8 @@ public sealed class AuthController : ControllerBase
         ClearFailures(clientId);
 
         var now = DateTimeOffset.UtcNow;
-        var expires = now.AddMinutes(Math.Clamp(_options.TokenMinutes, 5, 1440));
+        // HIPAA checklist API-01: access tokens live 15 to 60 minutes, whatever the config says.
+        var expires = now.AddMinutes(ExternalApiClientSecretPolicy.TokenLifetimeMinutes(_options.TokenMinutes));
         var payload = new Dictionary<string, object?>
         {
             ["iss"] = _configuration["DenialWorkflowAuth:Issuer"] ?? WorkflowJwt.DefaultIssuer,

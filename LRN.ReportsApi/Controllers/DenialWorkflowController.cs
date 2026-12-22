@@ -33,6 +33,7 @@ public sealed class DenialWorkflowController : ControllerBase
     }
 
     [HttpGet("health")]
+    [Microsoft.AspNetCore.Authorization.AllowAnonymous]
     public IActionResult Health() => Ok("LRN.ReportsApi DenialWorkflow running");
 
     [HttpGet("log-paths")]
@@ -55,6 +56,7 @@ public sealed class DenialWorkflowController : ControllerBase
     // hardened against abuse: cap the request size and every field, and keep header-line
     // fields on a single line so a caller cannot forge log entries with CR/LF injection.
     [HttpPost("client-logs")]
+    [Microsoft.AspNetCore.Authorization.AllowAnonymous]
     [RequestSizeLimit(64 * 1024)]
     public IActionResult SaveReactClientLog([FromBody] ReactClientLogRequest request)
     {
@@ -65,11 +67,13 @@ public sealed class DenialWorkflowController : ControllerBase
         var path = Path.Combine(folder, $"react-{DateTime.UtcNow:yyyy-MM-dd}.log");
         var userName = OneLine(FirstClaim(ClaimTypes.Name, "name", "preferred_username", "unique_name", "upn") ?? "anonymous", 128);
         var level = OneLine(request.Level, 16);
-        var url = OneLine(request.Url, 2048);
+        // HIPAA checklist CC-18 / API-05: the page URL carries claim ids and search text in its
+        // query string, and error text can quote row values. Keep the parameter names, drop the values.
+        var url = OneLine(PhiRedactor.RedactUrl(request.Url), 2048);
         var userAgent = OneLine(request.UserAgent, 512);
-        var message = Truncate(request.Message, 8000);
-        var context = Truncate(request.Context, 8000);
-        var stack = Truncate(request.Stack, 8000);
+        var message = Truncate(PhiRedactor.Scrub(request.Message), 8000);
+        var context = Truncate(PhiRedactor.Scrub(request.Context), 8000);
+        var stack = Truncate(PhiRedactor.Scrub(request.Stack), 8000);
         var entry = $"[{DateTime.UtcNow:O}] [{level}] User={userName} URL={url}{Environment.NewLine}Message={message}{Environment.NewLine}Context={context}{Environment.NewLine}UserAgent={userAgent}{Environment.NewLine}Stack={stack}{Environment.NewLine}{new string('-', 100)}{Environment.NewLine}";
         lock (ReactLogLock) System.IO.File.AppendAllText(path, entry, Encoding.UTF8);
         return Accepted();
@@ -328,7 +332,8 @@ public sealed class DenialWorkflowController : ControllerBase
         // support") instead of telling the reviewer what is wrong with the file.
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Denial worklist upload file could not be parsed ({FileName}).", file.FileName);
+            // Parser messages quote cell values; the original file name can carry a patient name.
+            _logger.LogWarning(PhiRedactor.Wrap(ex), "Denial worklist upload file could not be parsed (lab {LabId}).", labId);
             return BadRequest(new { message = $"The upload file could not be read: {ex.Message} Please re-download the upload template and try again." });
         }
 
@@ -737,9 +742,12 @@ public sealed class DenialWorkflowController : ControllerBase
             // 500'd the entire upload).
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Denial worklist upload row {RowNumber} failed for claim {ClaimId}.", item.RowNumber, item.ClaimId);
+                _logger.LogError(PhiRedactor.Wrap(ex), "Denial worklist upload row {RowNumber} failed for claim {ClaimId}.", item.RowNumber, item.ClaimId);
+                // HIPAA checklist API-09: no SQL text in what the caller sees.
                 if (!string.Equals(rowResult.Status, "Failed", StringComparison.OrdinalIgnoreCase))
-                    Fail($"Server error while processing this row: {ex.Message}");
+                    Fail(ex is Microsoft.Data.SqlClient.SqlException
+                        ? "Server error while processing this row. Details are in the API log."
+                        : $"Server error while processing this row: {PhiRedactor.Scrub(ex.Message)}");
             }
         }
 
@@ -941,7 +949,10 @@ public sealed class DenialWorkflowController : ControllerBase
             if (uploadError != null) return BadRequest(new { message = $"{Path.GetFileName(file.FileName)}: {uploadError}" });
         }
 
-        uploadedBy = string.IsNullOrWhiteSpace(uploadedBy) ? (FirstClaim(ClaimTypes.Name, "name", "preferred_username", "unique_name", "upn") ?? "ReactWorkflow") : uploadedBy;
+        // HIPAA 164.312(a)(2)(i) unique user identification: the uploader is always the signed-in
+        // user. The form's uploadedBy field is still accepted (older clients send it) but ignored,
+        // because a client-supplied name would let anyone record a document as someone else's.
+        uploadedBy = UploadedByFromToken(User);
         var configuredRoot = _configuration["DenialWorkflowFileStorage:UploadRootPath"];
         if (string.IsNullOrWhiteSpace(configuredRoot))
             return StatusCode(StatusCodes.Status500InternalServerError, new { message = "Document upload storage is not configured." });
@@ -969,7 +980,8 @@ public sealed class DenialWorkflowController : ControllerBase
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Unable to save denial workflow upload {FileName} to {UploadPath}.", file.FileName, path);
+                // The original file name can carry a patient name; log only the stored (GUID) name.
+                _logger.LogError(ex, "Unable to save denial workflow upload {StoredFileName} for lab {LabId}.", stored, labId);
                 return StatusCode(StatusCodes.Status500InternalServerError, new { message = "Document upload failed because storage is not accessible. Please contact support." });
             }
             saved.Add(await _service.SaveClaimDocumentAsync(new ClaimDocumentRow
@@ -1007,6 +1019,12 @@ public sealed class DenialWorkflowController : ControllerBase
         var deleted = await _service.DeleteClaimDocumentAsync(labId, documentId, ct);
         return deleted > 0 ? NoContent() : NotFound("Document was not found.");
     }
+
+    /// <summary>The uploader recorded on a claim document: the signed-in user, never the form.</summary>
+    internal static string UploadedByFromToken(ClaimsPrincipal user) =>
+        LabAccess.FirstClaim(user, ClaimTypes.Name, "name", "preferred_username", "unique_name", "upn")
+        ?? LabAccess.FirstClaim(user, ClaimTypes.Email, "email")
+        ?? "ReactWorkflow";
 
     private static string SafePath(string value)
     {

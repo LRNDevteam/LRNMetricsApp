@@ -80,6 +80,11 @@ public sealed class FolderSyncEngine
 
 						continue;
 					}
+					catch (IOException ex) when (IsFileInUse(ex))
+					{
+						LogInUse(file);
+						continue;
+					}
 					catch (Exception ex)
 					{
 						_log.LogError(ex, "Upload failed: LocalFile='{LocalFile}' -> RemotePath='{RemotePath}'", file, remotePath);
@@ -110,6 +115,10 @@ public sealed class FolderSyncEngine
 
 				if (onFileUploaded != null)
 					await onFileUploaded(file, remotePath);
+			}
+			catch (IOException ex) when (IsFileInUse(ex))
+			{
+				LogInUse(file);
 			}
 			catch (Exception ex)
 			{
@@ -212,6 +221,15 @@ public sealed class FolderSyncEngine
 		return downloaded;
 	}
 
+	/// <summary>
+	/// The file is still open for writing in another process (a report or its log being written right now).
+	/// Not a failure: it is skipped this pass and uploaded on a later one, once it is closed (it is then still
+	/// missing remotely, or newer than the remote copy).
+	/// </summary>
+	internal static bool IsFileInUse(IOException ex) => (ex.HResult & 0xFFFF) is 32 or 33;   // sharing / lock violation
+
+	private void LogInUse(string file) =>
+		_log.LogWarning("Skipped for now, still in use by another process (retried on the next pass): LocalFile='{LocalFile}'", file);
 	private static string CombineSpPath(params string[] parts)
 	{
 		var clean = parts
