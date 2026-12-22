@@ -26,6 +26,9 @@
    When the table is missing the five rows stay 0 and the rest of the summary
    still refreshes. When the table exists but the follow-up, risk, or date
    column cannot be resolved, the refresh fails with the column list.
+
+   LIS F "Duplicates" = NewStatus IN (Duplicate, Duplicate - Sample in Spector,
+   Duplicate - Sample Resulted in Spector).
    ============================================================================= */
 SET NOCOUNT ON;
 GO
@@ -430,7 +433,7 @@ BEGIN
 		ISNULL(SUM(CASE WHEN NewStatus = N'Billable' AND BillCategory IN (N'Unbilled', N'Not Billed')
 						 AND SubStatus IN (N'Entered Not Submitted', N'Entered Not Billed') THEN Cnt END), 0) AS L_D2,
 		ISNULL(SUM(CASE WHEN NewStatus <> N'Billable' THEN Cnt END), 0) AS L_E,
-		ISNULL(SUM(CASE WHEN NewStatus IN (N'Duplicate', N'Duplicates', N'Duplicate - Sample Resulted in Spector') THEN Cnt END), 0) AS L_F,
+		ISNULL(SUM(CASE WHEN NewStatus IN (N'Duplicate', N'Duplicate - Sample in Spector', N'Duplicate - Sample Resulted in Spector') THEN Cnt END), 0) AS L_F,
 		ISNULL(SUM(CASE WHEN NewStatus = N'System Test' THEN Cnt END), 0) AS L_G,
 		ISNULL(SUM(CASE WHEN NewStatus IN (N'Yet to Be Validate', N'Yet to be validated', N'Yet be validated')
 						 AND SubStatus <> N'Entered Not Submitted' THEN Cnt END), 0) AS L_H
@@ -675,7 +678,7 @@ BEGIN
         ('LIS', 'D1', N'NewStatus = Billable AND BillCategory IN (Unbilled, Not Billed) AND SubStatus = Ready to Bill', NULL, 0),
         ('LIS', 'D2', N'NewStatus = Billable AND BillCategory IN (Unbilled, Not Billed) AND SubStatus IN (Entered Not Submitted, Entered Not Billed)', NULL, 0),
         ('LIS', 'E',  N'NewStatus <> Billable (blank included)', NULL, 0),
-        ('LIS', 'F',  N'NewStatus IN (Duplicate, Duplicates, Duplicate - Sample Resulted in Spector)', NULL, 0),
+        ('LIS', 'F',  N'NewStatus IN (Duplicate, Duplicate - Sample in Spector, Duplicate - Sample Resulted in Spector)', NULL, 0),
         ('LIS', 'G',  N'NewStatus = System Test', NULL, 0),
         ('LIS', 'H',  N'NewStatus IN (Yet to Be Validate, Yet to be validated, Yet be validated) AND SubStatus <> Entered Not Submitted', NULL, 0),
         ('PMS', 'F',  @Billed + N' AND Claim Status <> 0 Billed Amount', NULL, 0),
@@ -935,7 +938,7 @@ BEGIN
                OR (@RowCode = N'D2' AND n.NS = N'Billable' AND n.BC IN (N'Unbilled', N'Not Billed')
                                     AND n.SS IN (N'Entered Not Submitted', N'Entered Not Billed'))
                OR (@RowCode = N'E'  AND n.NS <> N'Billable')
-               OR (@RowCode = N'F'  AND n.NS IN (N'Duplicate', N'Duplicates', N'Duplicate - Sample Resulted in Spector'))
+               OR (@RowCode = N'F'  AND n.NS IN (N'Duplicate', N'Duplicate - Sample in Spector', N'Duplicate - Sample Resulted in Spector'))
                OR (@RowCode = N'G'  AND n.NS = N'System Test')
                OR (@RowCode = N'H'  AND n.NS IN (N'Yet to Be Validate', N'Yet to be validated', N'Yet be validated')
                                     AND n.SS <> N'Entered Not Submitted'))
@@ -1350,6 +1353,11 @@ BEGIN
 	FROM #EsOut
 	ORDER BY SortOrder, ESYear, ESMonth;
 END;
+GO
+
+IF OBJECT_ID(N'dbo.LisDrillRowDef', N'U') IS NOT NULL
+    UPDATE dbo.LisDrillRowDef SET Op1 = N'IN', Val1 = N'Duplicate,Duplicate - Sample in Spector,Duplicate - Sample Resulted in Spector'
+    WHERE LabPrefix = N'AnP' AND Source = N'LIS' AND RowCode = N'F';
 GO
 
 EXEC dbo.usp_RefreshAnP_ExecutiveSummary;

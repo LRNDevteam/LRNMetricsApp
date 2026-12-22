@@ -1298,7 +1298,7 @@ th.pr-month-data, td.pr-month-data {
                     }
                     else if (isCoreBio)
                     {
-                        <li>Source: <code>ClaimLevelData</code> · <code>BilledStatus</code> = Billed · <code>BilledWeek</code> is not blank</li>
+                        <li>Source: <code>ClaimLevelData</code> · last four Wednesday–Tuesday weeks of <code>FirstBilledDate</code> · <code>BilledWeek</code> is not blank</li>
                         <li>Rows: <code>Panelname</code> · Top 3 <code>PayerName_Raw</code> by claim count</li>
                         <li>Columns: last four Wednesday–Tuesday weeks of <code>FirstBilledDate</code></li>
                         <li>Values: Count of unique Claim ID, Sum of Charge Amount · Sorted by claim count</li>
@@ -1492,7 +1492,8 @@ th.pr-month-data, td.pr-month-data {
                         else if (isCoreBio)
                         {
                         <span><span class="filter-label">Filter:</span>
-                            <span class="filter-key-2">BilledStatus</span> = Billed
+                            <span class="filter-key-2">BilledStatus</span> = Billed, Billed - Self Pay
+                            &nbsp;·&nbsp; or <span class="filter-key-2">FirstBilledDate</span> is a valid date
                             &nbsp;·&nbsp; Rows: <span class="filter-key">PayerName_Raw</span>
                             &nbsp;·&nbsp; Columns: <span class="filter-key">FirstBilledDate</span> month / year
                             &nbsp;·&nbsp; Values: Count of unique Claim ID, Sum of Charge Amount
@@ -1694,7 +1695,8 @@ th.pr-month-data, td.pr-month-data {
                         else if (isCoreBio)
                         {
                         <span><span class="filter-label">Filter:</span>
-                            none
+                            <span class="filter-key-2">BilledStatus</span> = Billed, Billed - Self Pay
+                            &nbsp;·&nbsp; or <span class="filter-key-2">FirstBilledDate</span> is a valid date
                             &nbsp;·&nbsp; Rows: <span class="filter-key">PayerName_Raw</span>
                             &nbsp;·&nbsp; Columns: <span class="filter-key">Panelname</span>
                             &nbsp;·&nbsp; Values: Count of unique Claim ID, Sum of Charge Amount
@@ -1826,9 +1828,10 @@ th.pr-month-data, td.pr-month-data {
                         @if (isCoreBio)
                         {
                         <span><span class="filter-label">Filter:</span>
-                            <span class="filter-key">BilledStatus</span> = Unbilled
+                            <span class="filter-key">BilledStatus</span> = Unbilled, Unbilled - Self Pay
+                            &nbsp;·&nbsp; or <span class="filter-key">FirstBilledDate</span> is blank
                             &nbsp;·&nbsp; Rows: <span class="filter-key">PayerName_Raw</span>
-                            &nbsp;·&nbsp; Columns: <span class="filter-key">AgingDOS</span>
+                            &nbsp;·&nbsp; Columns: <span class="filter-key">Aging</span>
                             &nbsp;·&nbsp; Sorted by claim count</span>
                         }
                         else if (isTexas)
@@ -2205,7 +2208,7 @@ th.pr-month-data, td.pr-month-data {
                 {
                     <div class="pr-filter-summary">
                         <strong>Source:</strong> Line Level Data &bull;
-                        <strong>Filter:</strong> @(isVariantX ? "N/A" : "FirstBilledDate is a valid date") &bull;
+                        <strong>Filter:</strong> @(isVariantX || isCoreBio ? "N/A" : "FirstBilledDate is a valid date") &bull;
                         <strong>Rows:</strong> CPT Code &bull;
                         <strong>Values:</strong> @(cptUnitsAndChargesOnly
                             ? "Sum of Units, Sum of Charge Amount"
@@ -2375,7 +2378,8 @@ th.pr-month-data, td.pr-month-data {
                             }
                             else if (isCoreBio)
                             {
-                            <text><span class="filter-key-2">BilledStatus</span> = Billed
+                            <text><span class="filter-key-2">BilledStatus</span> = Billed, Billed - Self Pay
+                            &nbsp;·&nbsp; or <span class="filter-key-2">FirstBilledDate</span> is a valid date
                             &nbsp;·&nbsp; Rows: <span class="filter-key-2">Panelname</span> &gt; <span class="filter-key-2">PayerName_Raw</span>
                             &nbsp;·&nbsp; Columns: <span class="filter-key-2">FirstBilledDate</span> month / year
                             &nbsp;·&nbsp; Values: Count of unique Claim ID, Sum of Charge Amount

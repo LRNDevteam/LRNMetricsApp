@@ -1207,7 +1207,7 @@ tr.cs-ag-open .cs-ag-chevron { transform: rotate(90deg); }
             <button class="nav-link active" id="mcv-tab" data-bs-toggle="pill"
                     data-bs-target="#mcv-pane" type="button" role="tab"
                     aria-controls="mcv-pane" aria-selected="true">
-                <i class="bi bi-calendar-month"></i> Monthly Claim Volume <span class="text-white-50 fw-normal" style="font-size:.7em">(@(Model.UsesCoreBioCollectionLayout ? "Check Date" : "Posted Date"))</span>
+                <i class="bi bi-calendar-month"></i> Monthly Claim Volume <span class="text-white-50 fw-normal" style="font-size:.7em">(@(Model.IsCoreBioLab ? "Posted Date" : Model.UsesCoreBioCollectionLayout ? "Check Date" : "Posted Date"))</span>
             </button>
         </li>
         <li class="nav-item" role="presentation" lmd-report-tab="wcv">
@@ -1299,7 +1299,7 @@ tr.cs-ag-open .cs-ag-chevron { transform: rotate(90deg); }
             <button class="nav-link" id="cptpctpay-tab" data-bs-toggle="pill"
                     data-bs-target="#cptpctpay-pane" type="button" role="tab"
                     aria-controls="cptpctpay-pane" aria-selected="false">
-                <i class="bi bi-list-ol"></i> @(Model.IsVariantXLab || Model.UsesCoreBioCollectionLayout ? "CPT vs Payment" : "CPT vs Payment %")
+                <i class="bi bi-list-ol"></i> @(Model.IsCoreBioLab ? "CPT vs Payment (%)" : Model.IsVariantXLab || Model.UsesCoreBioCollectionLayout ? "CPT vs Payment" : "CPT vs Payment %")
             </button>
         </li>
             @if (Model.ShowStatusProviderSummaries)
@@ -1407,7 +1407,7 @@ tr.cs-ag-open .cs-ag-chevron { transform: rotate(90deg); }
                                     @foreach (var year in mcvYears)
                                     {
                                         var monthsInYear = mcvMonthsByYear.TryGetValue(year, out var my) ? my : [];
-                                        <th colspan="@(monthsInYear.Count * 2 + 2)">Data based on @(Model.UsesCoreBioCollectionLayout ? "Check Date" : "Posted Date") &mdash; @year</th>
+                                        <th colspan="@(monthsInYear.Count * 2 + 2)">Data based on @(Model.IsCoreBioLab ? "Posted Date" : Model.UsesCoreBioCollectionLayout ? "Check Date" : "Posted Date") &mdash; @year</th>
                                     }
                                     <th colspan="2" rowspan="2" class="cs-pr-grand">Grand Total</th>
                                 </tr>
@@ -1521,12 +1521,16 @@ tr.cs-ag-open .cs-ag-chevron { transform: rotate(90deg); }
                     {
                     <span><strong>Filter:</strong> InsurancePayment &gt; 0 &nbsp;·&nbsp; CheckDate from 01/01/2024 to the week-range end date &bull;</span>
                     }
+                    else if (Model.IsCoreBioLab)
+                    {
+                    <span><strong>Filter:</strong> InsurancePayment &gt; 0 &nbsp;·&nbsp; PaymentPostedDate is a date &bull;</span>
+                    }
                     else
                     {
                     <span><strong>Filter:</strong> InsurancePayment &gt; 0 &nbsp;·&nbsp; CheckDate in @(DateTime.Today.Year - 1) &amp; @DateTime.Today.Year &bull;</span>
                     }
                     <strong>Rows:</strong> Panelname &rarr; Top @(Model.UsesTexasCollectionLayout ? 5 : 3) PayerName_Raw by Claim Count &bull;
-                    <strong>Columns:</strong> CheckDate month / year / total &bull;
+                    <strong>Columns:</strong> @(Model.IsCoreBioLab ? "PaymentPostedDate" : "CheckDate") month / year / total &bull;
                     <strong>Values:</strong> Count of unique ClaimID, Sum of InsurancePayment &bull;
                     <strong>Sorted by:</strong> Claim Count DESC
                 </div>

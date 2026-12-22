@@ -20,7 +20,8 @@
      *      Entered Not Submitted   ... AND Sub Status = Entered Not Submitted OR Entered Not Billed
      E  System Test                 New Status = System Test
      *    Billed / Unbilled         ... AND Bill Category = Billed / Unbilled
-     F  Duplicate                   New Status = Duplicate(s) OR Duplicate - Sample Resulted in Spector
+     F  Duplicate                   New Status IN (Duplicate, Duplicate - Sample in Spector,
+                                                   Duplicate - Sample Resulted in Spector)
      *    Billed / Unbilled         ... AND Bill Category = Billed / Unbilled
      G  Yet to Be Validate          New Status = Yet to Be Validate AND Sub Status <> Entered Not Submitted
      *    Billed / Unbilled         ... AND Bill Category = Billed / Unbilled
@@ -173,7 +174,7 @@ BEGIN
 	INTO #M
 	FROM #F
 	CROSS APPLY (SELECT
-		IsDuplicate = CASE WHEN NewStatus IN (N'Duplicate', N'Duplicates', N'Duplicate - Sample Resulted in Spector')
+		IsDuplicate = CASE WHEN NewStatus IN (N'Duplicate', N'Duplicate - Sample in Spector', N'Duplicate - Sample Resulted in Spector')
 						   THEN 1 ELSE 0 END,
 		IsYetToBeValidate = CASE WHEN NewStatus IN (N'Yet to Be Validate', N'Yet to be validated', N'Yet be validated')
 								  AND SubStatus <> N'Entered Not Submitted' THEN 1 ELSE 0 END) s
@@ -193,9 +194,9 @@ BEGIN
 		( 70, N'E', N'System Test',           0, N'New Status = System Test', 0, m.SystemTest),
 		( 72, NCHAR(8226), N'Billed',                1, N'New Status = System Test AND Bill Category = Billed', 0, m.SystemTestBilled),
 		( 74, NCHAR(8226), N'Unbilled',              1, N'New Status = System Test AND Bill Category = Unbilled', 0, m.SystemTestUnbilled),
-		( 80, N'F', N'Duplicate',             0, N'New Status = Duplicates & Duplicate - Sample Resulted in Spector', 0, m.Duplicate),
-		( 82, NCHAR(8226), N'Billed',                1, N'New Status = Duplicates & Duplicate - Sample Resulted in Spector AND Bill Category = Billed', 0, m.DuplicateBilled),
-		( 84, NCHAR(8226), N'Unbilled',              1, N'New Status = Duplicates & Duplicate - Sample Resulted in Spector AND Bill Category = Unbilled', 0, m.DuplicateUnbilled),
+		( 80, N'F', N'Duplicate',             0, N'New Status IN (Duplicate, Duplicate - Sample in Spector, Duplicate - Sample Resulted in Spector)', 0, m.Duplicate),
+		( 82, NCHAR(8226), N'Billed',                1, N'New Status IN (Duplicate, Duplicate - Sample in Spector, Duplicate - Sample Resulted in Spector) AND Bill Category = Billed', 0, m.DuplicateBilled),
+		( 84, NCHAR(8226), N'Unbilled',              1, N'New Status IN (Duplicate, Duplicate - Sample in Spector, Duplicate - Sample Resulted in Spector) AND Bill Category = Unbilled', 0, m.DuplicateUnbilled),
 		(100, N'G', N'Yet to Be Validate',    0, N'New Status = Yet to be validated AND Sub Status = Not Equal to Entered Not Submitted', 0, m.YetToBeValidate),
 		(102, NCHAR(8226), N'Billed',                1, N'New Status = Yet to be validated AND Sub Status = Not Equal to Entered Not Submitted AND Bill Category = Billed', 0, m.YetToBeValidateBilled),
 		(104, NCHAR(8226), N'Unbilled',              1, N'New Status = Yet to be validated AND Sub Status = Not Equal to Entered Not Submitted AND Bill Category = Unbilled', 0, m.YetToBeValidateUnbilled),

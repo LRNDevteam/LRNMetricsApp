@@ -3,13 +3,23 @@
    Database : CoreBio        Prefix : CB_
    Source   : dbo.ClaimLevelData, dbo.LineLevelData
 
-   Client logic:
-     Billed   = BilledStatus = Billed
-     Unbilled = BilledStatus = Unbilled
-     Measures = COUNT(DISTINCT ClaimID), SUM(ChargeAmount)
-     Rows     = Panelname / PayerName_Raw
-     Weekly   = Wednesday-Tuesday week of FirstBilledDate, BilledWeek not blank
-     Aging    = AgingDOS (the Aging column is empty on this file)
+   Client logic (Production Summary sheet):
+     Production billed = BilledStatus IN (Billed, Billed - Self Pay)
+                         OR FirstBilledDate is a date
+                         Used by Monthly, Payer Breakdown, Panel X Payer, Panel Breakdown
+     Unbilled          = BilledStatus IN (Unbilled, Unbilled - Self Pay)
+                         OR FirstBilledDate is blank
+     Weekly            = FirstBilledDate in the last four Wednesday-Tuesday weeks,
+                         BilledWeek not blank
+     Measures          = COUNT(DISTINCT ClaimID), SUM(ChargeAmount)
+     Rows              = Panelname / PayerName_Raw
+     Aging             = Aging, AgingDOS when Aging is blank
+                         (Aging is empty on this file; the client buckets are AgingDOS)
+     CPT               = Line Level, no default filter
+
+   BilledStatus is the claim file's Bill Type. Status text is trimmed, upper-cased,
+   hyphens treated as spaces, and repeated spaces collapsed, so
+   "Billed - Self Pay" and "Billed-Self Pay" both match.
 
    Every Production Summary read SP (usp_GetCB_*) selects from
    fn_CB_ProductionClaims / fn_CB_ProductionLines.
@@ -33,13 +43,29 @@ SELECT
     TRY_CAST(c.DateofService   AS DATE)                                     AS DateOfService,
     TRY_CAST(c.FirstBilledDate AS DATE)                                     AS FirstBilledDate,
     ISNULL(TRY_CAST(c.ChargeAmount AS DECIMAL(18,2)), 0)                    AS ChargeAmount,
-    CAST(CASE WHEN UPPER(LTRIM(RTRIM(ISNULL(c.BilledStatus, '')))) = 'BILLED'
+    CAST(CASE WHEN s.BillStatusNorm = N'BILLED'
               THEN 1 ELSE 0 END AS BIT)                                     AS IsBilled,
-    CAST(CASE WHEN UPPER(LTRIM(RTRIM(ISNULL(c.BilledStatus, '')))) = 'UNBILLED'
+    CAST(CASE WHEN s.BillStatusNorm IN (N'BILLED', N'BILLED SELF PAY')
+              THEN 1 ELSE 0 END AS BIT)                                     AS IsBilledOrSelfPay,
+    CAST(CASE WHEN s.BillStatusNorm IN (N'BILLED', N'BILLED SELF PAY')
+                OR TRY_CAST(c.FirstBilledDate AS DATE) IS NOT NULL
+              THEN 1 ELSE 0 END AS BIT)                                     AS IsProductionBilled,
+    CAST(CASE WHEN s.BillStatusNorm = N'UNBILLED'
               THEN 1 ELSE 0 END AS BIT)                                     AS IsUnbilled,
-    ISNULL(NULLIF(LTRIM(RTRIM(c.AgingDOS)), ''), 'Unknown')                 AS AgingDOS,
+    CAST(CASE WHEN s.BillStatusNorm IN (N'UNBILLED', N'UNBILLED SELF PAY')
+                OR TRY_CAST(c.FirstBilledDate AS DATE) IS NULL
+              THEN 1 ELSE 0 END AS BIT)                                     AS IsProductionUnbilled,
+    COALESCE(NULLIF(LTRIM(RTRIM(c.Aging)), ''),
+             NULLIF(LTRIM(RTRIM(c.AgingDOS)), ''), 'Unknown')               AS AgingDOS,
     NULLIF(LTRIM(RTRIM(c.BilledWeek)), '')                                  AS BilledWeek
-FROM dbo.ClaimLevelData c;
+FROM dbo.ClaimLevelData c
+CROSS APPLY (
+    SELECT UPPER(LTRIM(RTRIM(
+               REPLACE(REPLACE(REPLACE(REPLACE(
+                   ISNULL(CONVERT(NVARCHAR(200), c.BilledStatus), N''),
+                   N'-', N' '), N'_', N' '), N'  ', N' '), N'  ', N' ')
+           ))) AS BillStatusNorm
+) s;
 GO
 
 CREATE OR ALTER VIEW dbo.vw_CB_ProductionLines

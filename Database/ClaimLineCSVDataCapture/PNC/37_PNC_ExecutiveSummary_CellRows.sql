@@ -11,8 +11,10 @@
    clicked value. Keep the two files in step when a row rule changes.
 
    Parameters
-     @Category / @RowCode   the clicked row (LIS A..E7, PMS F..O3, Cash P..W3, Avg AK..AM) or a
-                            dynamic panel row: LIS B.{PANEL} ({PANEL} = UPPER(TRIM(panel name)))
+     @Category / @RowCode   the clicked row (LIS A..E, PMS F..O3, Cash P..W3, Avg AK..AM) or a
+                            dynamic LIS row: B.{PANEL}, D.{SUBSTATUS} (Unbilled) or E.{NEWSTATUS}
+                            (Other Samples), or PMS I.{BTS} / O3.{BTS} (BillingTeamStatus under
+                            UnBilled / No Response, '(BLANK)' when blank); keys are UPPER(TRIM(value))
      @Year / @Month         the clicked column: (Y, M) month, (Y, 0) year total, (0, 0) grand total
      @YearFrom .. @Reps     the page filters (same as usp_GetPNC_ExecutiveSummary)
      @Page / @PageSize      paging; @PageSize = 0 returns every row (Excel download)
@@ -105,16 +107,7 @@ BEGIN
         ('LIS', 'C1', N'NewStatus = Billable AND BillCategory = Billed AND SubStatus = Claim Submitted in Historical Lab', NULL, 0),
         ('LIS', 'C2', N'NewStatus = Billable AND BillCategory = Billed AND SubStatus = Claim Submitted in PNC Lab', NULL, 0),
         ('LIS', 'D',  N'NewStatus = Billable AND BillCategory = Unbilled', NULL, 0),
-        ('LIS', 'D1', N'NewStatus = Billable AND BillCategory = Unbilled AND SubStatus = Ready to Bill', NULL, 0),
-        ('LIS', 'D2', N'NewStatus = Billable AND BillCategory = Unbilled AND SubStatus IN (No Insurance Info, Missing Insurance Info)', NULL, 0),
         ('LIS', 'E',  N'NewStatus <> Billable', NULL, 0),
-        ('LIS', 'E1', N'NewStatus = Deleted / Rejected', NULL, 0),
-        ('LIS', 'E2', N'NewStatus = Client Bill', NULL, 0),
-        ('LIS', 'E3', N'NewStatus = System Test', NULL, 0),
-        ('LIS', 'E4', N'NewStatus = Self Pay', NULL, 0),
-        ('LIS', 'E5', N'NewStatus = Missing Accession', NULL, 0),
-        ('LIS', 'E6', N'NewStatus = Yet to be Validated', NULL, 0),
-        ('LIS', 'E7', N'NewStatus = Duplicate (Dublicate)', NULL, 0),
         ('PMS', 'F',  N'ClaimStatus NOT IN (Unbilled, Unbilled - Patient Balance)', NULL, 0),
         ('PMS', 'G',  N'Formula: No. of Billed Claims (PMS F) - LIS Billed samples (LIS C), for the same period', NULL, 1),
         ('PMS', 'I',  N'ClaimStatus IN (Unbilled, Unbilled - Patient Balance)', NULL, 0),
@@ -158,6 +151,40 @@ BEGIN
             @Panel);
         SELECT @IsFormula = 0, @AmountCol = NULL,
                @RuleText = N'NewStatus = Billable AND PanelName = ' + @PanelText;
+    END;
+
+    -- Dynamic Unbilled SubStatus rows (D.{SUBSTATUS}) and Other Samples NewStatus rows (E.{NEWSTATUS}).
+    DECLARE @GroupKey NVARCHAR(300);
+    IF @RuleText IS NULL AND @Category = 'LIS' AND LEFT(@RowCode, 2) IN (N'D.', N'E.') AND LEN(@RowCode) > 2
+    BEGIN
+        SET @GroupKey = SUBSTRING(@RowCode, 3, 300);
+        DECLARE @GroupText NVARCHAR(300) = COALESCE(
+            CASE WHEN LEFT(@RowCode, 2) = N'D.'
+                 THEN (SELECT TOP (1) LTRIM(RTRIM(CONVERT(NVARCHAR(255), SubStatus))) FROM dbo.LIMSMaster
+                       WHERE UPPER(LTRIM(RTRIM(ISNULL(CONVERT(NVARCHAR(255), SubStatus), N'')))) = @GroupKey)
+                 ELSE (SELECT TOP (1) LTRIM(RTRIM(CONVERT(NVARCHAR(255), NewStatus))) FROM dbo.LIMSMaster
+                       WHERE UPPER(LTRIM(RTRIM(ISNULL(CONVERT(NVARCHAR(255), NewStatus), N'')))) = @GroupKey) END,
+            @GroupKey);
+        SELECT @IsFormula = 0, @AmountCol = NULL,
+               @RuleText = CASE WHEN LEFT(@RowCode, 2) = N'D.'
+                                THEN N'NewStatus = Billable AND BillCategory = Unbilled AND SubStatus = ' + @GroupText
+                                ELSE N'NewStatus <> Billable AND NewStatus = ' + @GroupText END;
+    END;
+
+    -- Dynamic BillingTeamStatus rows under PMS I (I.{BTS}) and O3 (O3.{BTS}).
+    DECLARE @BtsKey NVARCHAR(300);
+    IF @RuleText IS NULL AND @Category = 'PMS'
+       AND ((LEFT(@RowCode, 2) = N'I.' AND LEN(@RowCode) > 2) OR (LEFT(@RowCode, 3) = N'O3.' AND LEN(@RowCode) > 3))
+    BEGIN
+        SET @BtsKey = CASE WHEN LEFT(@RowCode, 2) = N'I.' THEN SUBSTRING(@RowCode, 3, 300) ELSE SUBSTRING(@RowCode, 4, 300) END;
+        DECLARE @BtsText NVARCHAR(300) = CASE WHEN @BtsKey = N'(BLANK)' THEN N'(blank)' ELSE COALESCE(
+            (SELECT TOP (1) LTRIM(RTRIM(CONVERT(NVARCHAR(255), BillingTeamStatus))) FROM dbo.ClaimLevelData
+             WHERE UPPER(LTRIM(RTRIM(ISNULL(CONVERT(NVARCHAR(255), BillingTeamStatus), N'')))) = @BtsKey),
+            @BtsKey) END;
+        SELECT @IsFormula = 0, @AmountCol = NULL,
+               @RuleText = CASE WHEN LEFT(@RowCode, 2) = N'I.'
+                                THEN N'ClaimStatus IN (Unbilled, Unbilled - Patient Balance) AND BillingTeamStatus = ' + @BtsText
+                                ELSE N'ClaimStatus = No Response AND BillingTeamStatus = ' + @BtsText END;
     END;
 
     IF @RuleText IS NULL
@@ -220,6 +247,10 @@ BEGIN
             St VARCHAR(10) NOT NULL, Bill CHAR(1) NOT NULL, Sub VARCHAR(10) NOT NULL,
             Panel NVARCHAR(300) COLLATE DATABASE_DEFAULT NOT NULL,
             PanelLabel NVARCHAR(300) COLLATE DATABASE_DEFAULT NOT NULL,
+            NsKey NVARCHAR(255) COLLATE DATABASE_DEFAULT NOT NULL,
+            NsLabel NVARCHAR(255) COLLATE DATABASE_DEFAULT NOT NULL,
+            SsKey NVARCHAR(255) COLLATE DATABASE_DEFAULT NOT NULL,
+            SsLabel NVARCHAR(255) COLLATE DATABASE_DEFAULT NOT NULL,
             Cnt INT NOT NULL
         );
         CREATE TABLE #EsClaims
@@ -227,6 +258,8 @@ BEGIN
             ESYear INT NOT NULL, ESMonth INT NOT NULL,
             IsBilled BIT NOT NULL,
             ClaimStatus NVARCHAR(200) COLLATE DATABASE_DEFAULT NOT NULL,
+            BtsKey NVARCHAR(255) COLLATE DATABASE_DEFAULT NOT NULL,
+            BtsLabel NVARCHAR(255) COLLATE DATABASE_DEFAULT NOT NULL,
             ClaimCnt INT NOT NULL,
             ChargeAmount DECIMAL(18,2) NOT NULL, InsurancePayment DECIMAL(18,2) NOT NULL,
             PatientPaymentBilled DECIMAL(18,2) NOT NULL, InsuranceAdjustments DECIMAL(18,2) NOT NULL,
@@ -367,7 +400,8 @@ BEGIN
                    UPPER(REPLACE(REPLACE(ISNULL(CONVERT(NVARCHAR(255), l.NewStatus), N''), N' ', N''), N'-', N'')) AS NS,
                    UPPER(LTRIM(RTRIM(ISNULL(CONVERT(NVARCHAR(255), l.BillCategory), N'')))) AS BC,
                    UPPER(LTRIM(RTRIM(ISNULL(CONVERT(NVARCHAR(255), l.SubStatus), N''))))    AS SS,
-                   UPPER(LTRIM(RTRIM(ISNULL(CONVERT(NVARCHAR(500), l.PanelName), N''))))    AS PN
+                   UPPER(LTRIM(RTRIM(ISNULL(CONVERT(NVARCHAR(500), l.PanelName), N''))))    AS PN,
+                   UPPER(LTRIM(RTRIM(ISNULL(CONVERT(NVARCHAR(255), l.NewStatus), N''))))    AS NK
         ) p
         CROSS APPLY (
             SELECT CASE
@@ -387,8 +421,6 @@ BEGIN
                    CASE
                        WHEN p.SS = N'CLAIM SUBMITTED IN HISTORICAL LAB' THEN 'HIST'
                        WHEN p.SS = N'CLAIM SUBMITTED IN PNC LAB' THEN 'PNCLAB'
-                       WHEN p.SS = N'READY TO BILL' THEN 'READY'
-                       WHEN p.SS IN (N'NO INSURANCE INFO', N'MISSING INSURANCE INFO') THEN 'MISSINS'
                        ELSE '' END AS Sub
         ) k
         WHERE NULLIF(LTRIM(RTRIM(CONVERT(NVARCHAR(500), l.Accession))), N'') IS NOT NULL
@@ -414,16 +446,9 @@ BEGIN
                OR (@RowCode = N'C1' AND k.St = 'INS' AND k.Bill = 'B' AND k.Sub = 'HIST')
                OR (@RowCode = N'C2' AND k.St = 'INS' AND k.Bill = 'B' AND k.Sub = 'PNCLAB')
                OR (@RowCode = N'D'  AND k.St = 'INS' AND k.Bill = 'U')
-               OR (@RowCode = N'D1' AND k.St = 'INS' AND k.Bill = 'U' AND k.Sub = 'READY')
-               OR (@RowCode = N'D2' AND k.St = 'INS' AND k.Bill = 'U' AND k.Sub = 'MISSINS')
+               OR (LEFT(@RowCode, 2) = N'D.' AND k.St = 'INS' AND k.Bill = 'U' AND p.SS = @GroupKey)
                OR (@RowCode = N'E'  AND k.St <> 'INS')
-               OR (@RowCode = N'E1' AND k.St = 'DELREJ')
-               OR (@RowCode = N'E2' AND k.St = 'CLIENT')
-               OR (@RowCode = N'E3' AND k.St = 'SYS')
-               OR (@RowCode = N'E4' AND k.St = 'SELF')
-               OR (@RowCode = N'E5' AND k.St = 'MISSACC')
-               OR (@RowCode = N'E6' AND k.St = 'YET')
-               OR (@RowCode = N'E7' AND k.St = 'DUP'))
+               OR (LEFT(@RowCode, 2) = N'E.' AND k.St <> 'INS' AND p.NK = @GroupKey))
         OPTION (RECOMPILE);
 
         SELECT N'dbo.LIMSMaster' AS SourceTable, N'Count of samples' AS Measure, CAST(NULL AS NVARCHAR(100)) AS AmountColumn,
@@ -457,7 +482,8 @@ BEGIN
             c.ClinicName, c.ReferringProvider, c.SalesRepname, c.BilledStatus, c.ClaimStatus,
             UPPER(LTRIM(RTRIM(ISNULL(CONVERT(NVARCHAR(200), c.ClaimStatus), N''))))  AS CS,
             CASE WHEN UPPER(LTRIM(RTRIM(ISNULL(CONVERT(NVARCHAR(200), c.ClaimStatus), N''))))
-                      IN (N'UNBILLED', N'UNBILLED - PATIENT BALANCE') THEN 0 ELSE 1 END AS IsBilled
+                      IN (N'UNBILLED', N'UNBILLED - PATIENT BALANCE') THEN 0 ELSE 1 END AS IsBilled,
+            ISNULL(NULLIF(UPPER(LTRIM(RTRIM(ISNULL(CONVERT(NVARCHAR(255), c.BillingTeamStatus), N'')))), N''), N'(BLANK)') AS BtsKey
         FROM dbo.ClaimLevelData c
         WHERE NULLIF(LTRIM(RTRIM(CONVERT(NVARCHAR(255), c.ClaimID))), N'') IS NOT NULL
     )
@@ -518,6 +544,8 @@ BEGIN
       AND (@HasRep      = 0 OR LTRIM(RTRIM(ISNULL(CONVERT(NVARCHAR(300), c.SalesRepname), N'')))      IN (SELECT Val FROM #Filters WHERE Dim = 'Rep'))
       AND (   (@RowCode IN (N'F', N'P', N'V') AND c.IsBilled = 1)
            OR (@RowCode = N'I'  AND c.IsBilled = 0)
+           OR (LEFT(@RowCode, 2) = N'I.'  AND c.IsBilled = 0 AND c.BtsKey = @BtsKey)
+           OR (LEFT(@RowCode, 3) = N'O3.' AND c.CS = N'NO RESPONSE' AND c.BtsKey = @BtsKey)
            OR (@RowCode IN (N'J', N'Q') AND c.CS = N'FULLY PAID')
            OR (@RowCode IN (N'K', N'R') AND c.CS = N'PARTIALLY PAID')
            OR (@RowCode = N'RP' AND n.FirstBill IS NOT NULL)

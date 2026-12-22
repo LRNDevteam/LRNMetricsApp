@@ -2,8 +2,9 @@
    CoreBio - Panel Breakdown
    Database : CoreBio        Requires : 05_CoreBio_ProductionBase.sql
 
-   Filter  : BilledStatus = Billed
-   Rows    : Panelname (payers under each panel)
+   Filter  : BilledStatus IN (Billed, Billed - Self Pay)
+             OR FirstBilledDate is a date
+   Rows    : Panelname (payers under each panel, so the existing page contract stays)
    Columns : FirstBilledDate month
    Values  : COUNT(DISTINCT ClaimID), SUM(ChargeAmount); sorted by claim count
 
@@ -66,7 +67,7 @@ BEGIN
            SUM(ChargeAmount)                  AS TotalCharges
     FROM   dbo.fn_CB_ProductionClaims(@PayerNames, @PanelNames, @DosFrom, @DosTo,
                                        @FirstBillFrom, @FirstBillTo, @FirstBilledFrom, @FirstBilledTo)
-    WHERE  IsBilled = 1
+    WHERE  IsProductionBilled = 1
       AND  FirstBilledDate IS NOT NULL
     GROUP  BY PanelName, PayerName, FORMAT(FirstBilledDate, 'yyyy-MM')
     ORDER  BY SUM(COUNT(DISTINCT ClaimID)) OVER (PARTITION BY PanelName) DESC,

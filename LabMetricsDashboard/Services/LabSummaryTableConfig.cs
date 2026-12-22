@@ -122,8 +122,10 @@ public record LabSummaryTableConfig(
         { SupportsFilteredMonthlyWeeklySp = true, CptTotalsOnly = true };
 
     /// <summary>
-    /// CoreBio — prefix <c>CB_</c>. Billed = BilledStatus Billed. Monthly excludes three payers.
-    /// Weekly is Wednesday–Tuesday where BilledWeek is filled. Unbilled rows are payers.
+    /// CoreBio — prefix <c>CB_</c>. Monthly / Payer Breakdown / Panel X Payer / Panel Breakdown =
+    /// BilledStatus Billed or Billed - Self Pay, or FirstBilledDate is a date.
+    /// Weekly is Wednesday–Tuesday where BilledWeek is filled.
+    /// Unbilled = Unbilled or Unbilled - Self Pay, or FirstBilledDate blank; rows are payers.
     /// CPT is totals only (claim count, units, charges). No coding tables.
     /// </summary>
     public static readonly LabSummaryTableConfig CoreBio =

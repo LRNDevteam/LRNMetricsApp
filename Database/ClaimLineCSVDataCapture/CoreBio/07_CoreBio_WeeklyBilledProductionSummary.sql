@@ -2,7 +2,10 @@
    CoreBio - Weekly Claim Production Summary
    Database : CoreBio        Requires : 05_CoreBio_ProductionBase.sql
 
-   Filter  : BilledStatus = Billed AND BilledWeek is not blank
+   Filter  : FirstBilledDate in the last four Wednesday-Tuesday weeks,
+             OR BilledWeek is not blank. Week columns are FirstBilledDate, so a
+             claim is counted when FirstBilledDate falls in those weeks and
+             BilledWeek is not blank.
    Rows    : Panelname, then Top 3 PayerName_Raw by claim count
    Columns : FirstBilledDate in Wednesday-Tuesday weeks, the last four such weeks
    Values  : COUNT(DISTINCT ClaimID), SUM(ChargeAmount); sorted by claim count
@@ -77,8 +80,7 @@ BEGIN
         SELECT MAX(DATEADD(DAY, -((DATEDIFF(DAY, @Wednesday, FirstBilledDate) % 7 + 7) % 7), FirstBilledDate))
         FROM   dbo.fn_CB_ProductionClaims(@PayerNames, @PanelNames, @DosFrom, @DosTo,
                                            @FirstBillFrom, @FirstBillTo, @FirstBilledFrom, @FirstBilledTo)
-        WHERE  IsBilled = 1
-          AND  BilledWeek IS NOT NULL
+        WHERE  BilledWeek IS NOT NULL
           AND  FirstBilledDate IS NOT NULL
     );
 
@@ -98,8 +100,8 @@ BEGIN
         FROM   dbo.fn_CB_ProductionClaims(@PayerNames, @PanelNames, @DosFrom, @DosTo,
                                            @FirstBillFrom, @FirstBillTo, @FirstBilledFrom, @FirstBilledTo) c
         JOIN   Weeks w ON c.FirstBilledDate BETWEEN w.WeekStart AND w.WeekEnd
-        WHERE  c.IsBilled = 1
-          AND  c.BilledWeek IS NOT NULL
+        WHERE  c.BilledWeek IS NOT NULL
+          AND  c.FirstBilledDate IS NOT NULL
     ),
     PayerRanks AS
     (

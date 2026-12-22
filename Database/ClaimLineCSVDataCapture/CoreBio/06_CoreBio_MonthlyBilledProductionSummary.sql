@@ -2,11 +2,10 @@
    CoreBio - Monthly Claim Production Summary
    Database : CoreBio        Requires : 05_CoreBio_ProductionBase.sql
 
-   Filter  : BilledStatus = Billed
-             AND PayerName_Raw not in
-                 UHP MANAGEMENT,
-                 PERENNIAL ADVANTAGE OF OHIO (MEDICARE),
-                 NORTH CAROLINA BLUE SHIELD
+   Filter  : BilledStatus IN (Billed, Billed - Self Pay)
+             OR FirstBilledDate is a date
+             Month columns still need FirstBilledDate, so a claim is counted when
+             FirstBilledDate is a date.
    Rows    : Panelname, then Top 3 PayerName_Raw by claim count
    Columns : FirstBilledDate month (yyyy-MM), plus year and grand total on the page
    Values  : COUNT(DISTINCT ClaimID), SUM(ChargeAmount); sorted by claim count
@@ -77,12 +76,8 @@ BEGIN
                FORMAT(FirstBilledDate, 'yyyy-MM') AS BilledYearMonth
         FROM   dbo.fn_CB_ProductionClaims(@PayerNames, @PanelNames, @DosFrom, @DosTo,
                                            @FirstBillFrom, @FirstBillTo, @FirstBilledFrom, @FirstBilledTo)
-        WHERE  IsBilled = 1
+        WHERE  IsProductionBilled = 1
           AND  FirstBilledDate IS NOT NULL
-          AND  UPPER(PayerName) NOT IN (
-                   N'UHP MANAGEMENT',
-                   N'PERENNIAL ADVANTAGE OF OHIO (MEDICARE)',
-                   N'NORTH CAROLINA BLUE SHIELD')
     ),
     PayerRanks AS
     (

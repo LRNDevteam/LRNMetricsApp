@@ -168,10 +168,10 @@ else if (Model.UsesBilledPaidPanelPayment && hasMonthlyGrain)
     else if (Model.IsCoreBioLab)
     {
         <span><strong>Source:</strong> Claim Level Data &bull;
-        <strong>Rows:</strong> Panelname &bull; <strong>Columns:</strong> ChargeEnteredDate month &bull;
-        <strong>Sorted by:</strong> Billed Claim Count DESC &bull;
-        <strong>Billed:</strong> BilledStatus = Billed, PayerName_Raw not UHP MANAGEMENT / PERENNIAL ADVANTAGE OF OHIO (MEDICARE) / NORTH CAROLINA BLUE SHIELD &mdash; Count of unique ClaimID, Sum of ChargeAmount &bull;
-        <strong>Paid:</strong> InsurancePayment &gt; 0 &mdash; Count of unique ClaimID, Sum of InsurancePayment</span>
+        <strong>Rows:</strong> Panelname &bull; <strong>Columns:</strong> PaymentPostedDate month &bull;
+        <strong>Sorted by:</strong> Claim Count DESC &bull;
+        <strong>Billed:</strong> BilledStatus = Billed, Billed - Self Pay, or FirstBilledDate is a date &mdash; Count of unique ClaimID, Sum of ChargeAmount &bull;
+        <strong>Paid:</strong> InsurancePayment &gt; 0 and PaymentPostedDate is a date &mdash; Count of unique ClaimID, Sum of InsurancePayment</span>
     }
     else if (Model.IsPncLab)
     {
@@ -245,8 +245,8 @@ else if (!hasMonthlyGrain)
 
     <div class="mt-2" style="font-size:.68rem; color:#94a3b8">
         <strong>Source:</strong> @(Model.IsAugustusLab ? "Collection Claim Level Data" : "Claim Level Data") &bull;
-        <strong>Filter:</strong> InsurancePayment &gt; 0@(Model.IsAugustusLab ? " · Posted Date" : "") &bull;
-        <strong>Sorted by:</strong> @(Model.IsAugustusLab ? "Count of PanelNew DESC" : Model.IsNorthWestLab ? "Claim Count DESC" : "SUM(InsurancePayment) DESC") &bull;
+        <strong>Filter:</strong> InsurancePayment &gt; 0@(Model.IsCoreBioLab ? " · PaymentPostedDate is a date" : Model.IsAugustusLab ? " · Posted Date" : "") &bull;
+        <strong>Sorted by:</strong> @(Model.IsCoreBioLab || Model.IsNorthWestLab ? "Claim Count DESC" : Model.IsAugustusLab ? "Count of PanelNew DESC" : "SUM(InsurancePayment) DESC") &bull;
         <strong>Metric:</strong> @(Model.IsAugustusLab ? "COUNT(*) (Count of PanelNew), SUM(InsurancePayment)" : "COUNT(DISTINCT ClaimID), SUM(InsurancePayment)")
     </div>
 }

@@ -994,6 +994,8 @@ public sealed partial class SqlCollectionSummaryRepository : ICollectionSummaryR
                 PaidInsurancePayment: GetDecimalOrDefault(r, "PaidInsurancePayment"),
                 PaidChargeAmount:     charge,
                 SnapshotPaymentPct:   breakdown ? null : snapshotPct,
+                SnapshotPctIsPoints:  HasColumn(r, "TotalPaymentPct"),
+                TotalPaymentPctFromSp: GetDecimalOrNull(r, "TotalPaymentPct"),
                 HasChargeAmount:      breakdown || hasChargeCol));
         }
         _logger.LogInformation("CollectionSummary[SP] {Sp}: rows={N}, {Ms}ms", spName, rows.Count, sw.ElapsedMilliseconds);

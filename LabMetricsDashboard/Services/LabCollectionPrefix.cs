@@ -195,8 +195,8 @@ public static class LabCollectionPrefix
         GetPrefix(labName) is "AnP";
 
     /// <summary>
-    /// CoreBio client sheet: CheckDate months / Wednesday–Tuesday weeks, No Response Vs Aging,
-    /// Panel Vs Payment by ChargeEnteredDate, line-level CPT units and insurance payment.
+    /// CoreBio client sheet: PaymentPostedDate months / Wednesday–Tuesday weeks, No Response Vs Aging,
+    /// paid Panel Vs Payment, line-level CPT units and average PaymentPercent.
     /// </summary>
     public static bool IsCoreBio(string? labName) =>
         GetPrefix(labName) is "CB";
@@ -256,11 +256,11 @@ public static class LabCollectionPrefix
     /// Analyze Pathology and WellHealth use PaymentPostedDate (claim file "Posted Date"); other labs use CheckDate.
     /// </summary>
     public static string CollectionPostedDateColumn(string? labName) =>
-        GetPrefix(labName) is "AnP" or "WH" ? "PaymentPostedDate" : "CheckDate";
+        GetPrefix(labName) is "AnP" or "WH" or "CB" ? "PaymentPostedDate" : "CheckDate";
 
     /// <summary>Label for the Collection Summary Check Date filter and Posted Date notes.</summary>
     public static string CollectionPostedDateLabel(string? labName) =>
-        GetPrefix(labName) is "AnP" or "WH" ? "Posted Date" : "Check Date";
+        GetPrefix(labName) is "AnP" or "WH" or "CB" ? "Posted Date" : "Check Date";
 
     /// <summary>
     /// Labs with the Denial Summary page: <c>usp_Get{prefix}_Denial*</c> read SPs over the

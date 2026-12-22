@@ -112,7 +112,7 @@ BEGIN
         ('LIS', 'D1', N'NewStatus = Billable AND BillCategory IN (Unbilled, Not Billed) AND SubStatus = Ready to Bill', NULL, 0),
         ('LIS', 'D2', N'NewStatus = Billable AND BillCategory IN (Unbilled, Not Billed) AND SubStatus IN (Entered Not Submitted, Entered Not Billed)', NULL, 0),
         ('LIS', 'E',  N'NewStatus <> Billable (blank included)', NULL, 0),
-        ('LIS', 'F',  N'NewStatus IN (Duplicate, Duplicates, Duplicate - Sample Resulted in Spector)', NULL, 0),
+        ('LIS', 'F',  N'NewStatus IN (Duplicate, Duplicate - Sample in Spector, Duplicate - Sample Resulted in Spector)', NULL, 0),
         ('LIS', 'G',  N'NewStatus = System Test', NULL, 0),
         ('LIS', 'H',  N'NewStatus IN (Yet to Be Validate, Yet to be validated, Yet be validated) AND SubStatus <> Entered Not Submitted', NULL, 0),
         ('PMS', 'F',  @Billed + N' AND Claim Status <> 0 Billed Amount', NULL, 0),
@@ -372,7 +372,7 @@ BEGIN
                OR (@RowCode = N'D2' AND n.NS = N'Billable' AND n.BC IN (N'Unbilled', N'Not Billed')
                                     AND n.SS IN (N'Entered Not Submitted', N'Entered Not Billed'))
                OR (@RowCode = N'E'  AND n.NS <> N'Billable')
-               OR (@RowCode = N'F'  AND n.NS IN (N'Duplicate', N'Duplicates', N'Duplicate - Sample Resulted in Spector'))
+               OR (@RowCode = N'F'  AND n.NS IN (N'Duplicate', N'Duplicate - Sample in Spector', N'Duplicate - Sample Resulted in Spector'))
                OR (@RowCode = N'G'  AND n.NS = N'System Test')
                OR (@RowCode = N'H'  AND n.NS IN (N'Yet to Be Validate', N'Yet to be validated', N'Yet be validated')
                                     AND n.SS <> N'Entered Not Submitted'))

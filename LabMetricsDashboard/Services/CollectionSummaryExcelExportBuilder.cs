@@ -794,7 +794,7 @@ public static partial class CollectionSummaryExcelExportBuilder
                 NoOfClaims = g.Sum(x => x.NoOfClaims),
                 InsurancePayments = g.Sum(x => x.InsurancePayments),
             })
-            .OrderByDescending(r => isAugustus ? r.NoOfClaims : r.InsurancePayments)
+            .OrderByDescending(r => isAugustus || LabCollectionPrefix.IsCoreBio(labName) ? r.NoOfClaims : r.InsurancePayments)
             .ToList();
 
         for (int i = 0; i < flatRows.Count; i++)
@@ -1149,7 +1149,7 @@ public static partial class CollectionSummaryExcelExportBuilder
 
         var isVarXCpt = LabCollectionPrefix.IsVariantX(labName)
             || (rows.Count > 0 && rows[0].HasChargeAmount && !rows.Any(r => r.IsPanelRow));
-        var ws = wb.AddWorksheet(isVarXCpt ? "CPT vs Payment" : "CPT vs Payment %");
+        var ws = wb.AddWorksheet(LabCollectionPrefix.IsCoreBio(labName) ? "CPT vs Payment (%)" : isVarXCpt ? "CPT vs Payment" : "CPT vs Payment %");
         ws.TabColor = ExcelTheme.Collection.TabYellow;
         ExcelTheme.ApplyDefaults(ws);
 
@@ -1162,6 +1162,12 @@ public static partial class CollectionSummaryExcelExportBuilder
         if (isVarXCpt)
         {
             WriteCptUnitsAndCharges(ws, rows, labName);
+            return;
+        }
+
+        if (LabCollectionPrefix.IsCoreBio(labName))
+        {
+            WriteCptUnitsAndAveragePct(ws, rows, labName);
             return;
         }
 
@@ -1207,7 +1213,34 @@ public static partial class CollectionSummaryExcelExportBuilder
         ws.SheetView.FreezeRows(3);
     }
 
-    /// <summary>CoreBio: CPT Code | Sum of Units | Sum of InsurancePayment, in SP order (units DESC).</summary>
+    /// <summary>CoreBio: CPT Code | Sum of Units | Average Payment %, in SP order (units DESC).</summary>
+    private static void WriteCptUnitsAndAveragePct(IXLWorksheet ws, List<CptPaymentPctRow> rows, string labName)
+    {
+        string[] headers = ["CPT Code", "Sum of Units", "Average Payment %"];
+        int row = 1;
+        ExcelTheme.Collection.WriteTitleBar(ws, row, headers.Length, $"CPT vs Payment (%) \u2014 {labName}");
+        row++;
+        ExcelTheme.WriteHeaderRow(ws, row, 1, headers, ColHeader);
+        row++;
+
+        foreach (var r in rows)
+        {
+            WriteCell(ws, row, 1, r.CptCode, XLColor.White, isText: true);
+            WriteCell(ws, row, 2, r.SumServiceUnits, XLColor.White);
+            WriteCell(ws, row, 3, r.SnapshotPaymentPct ?? 0m, XLColor.White, isPct: true);
+            row++;
+        }
+
+        var grandPct = rows.Count == 0 ? 0m : rows[0].TotalPaymentPctFromSp ?? 0m;
+        WriteCell(ws, row, 1, "Grand Total", ColTotal, isText: true, bold: true);
+        WriteCell(ws, row, 2, rows.Sum(r => r.SumServiceUnits), ColTotal, bold: true);
+        WriteCell(ws, row, 3, grandPct, ColTotal, isPct: true, bold: true);
+
+        AutoFitColumns(ws);
+        ws.SheetView.FreezeRows(2);
+    }
+
+    /// <summary>Texas Diagnostic / PNC: CPT Code | Sum of Units | Sum of InsurancePayment, in SP order (units DESC).</summary>
     private static void WriteCptUnitsAndPayments(IXLWorksheet ws, List<CptPaymentPctRow> rows, string labName)
     {
         string[] headers = ["CPT Code", "Sum of Units", "Sum of InsurancePayment"];

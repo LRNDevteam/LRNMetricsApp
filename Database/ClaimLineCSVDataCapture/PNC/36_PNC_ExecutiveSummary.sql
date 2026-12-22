@@ -20,16 +20,15 @@
      C1    Claim Submitted in Historical Lab   C AND SubStatus = Claim Submitted in Historical Lab
      C2    Claim Submitted in PNC Lab          C AND SubStatus = Claim Submitted in PNC Lab
      D   Unbilled                   Billable AND BillCategory = Unbilled
-     D1    Ready to Bill            D AND SubStatus = Ready to Bill
-     D2    Missing Insurance Info   D AND SubStatus IN (No Insurance Info, Missing Insurance Info)
+     D.{SUBSTATUS} one row per SubStatus (dynamic; '-' / blank have no row), largest Total first
      E   Other Samples              NewStatus <> Billable
-     E1 Deleted / Rejected  E2 Client Bill  E3 System Test  E4 Self Pay  E5 Missing Accession
-     E6 Yet to be Validated  E7 Duplicate (the sheet spells it Dublicate)
+     E.{NEWSTATUS} one row per NewStatus (dynamic; '-' / NULL / blank have no row), largest Total first
 
    Billable Samples - PMS Breakdown (ClaimLevelData)
      F   No. of Billed Claims               billed claims
      G   Billed Mismatches - Duplicates     F minus LIS C
      I   No. of UnBilled Claims             ClaimStatus IN (Unbilled, Unbilled - Patient Balance)
+     I.{BTS} one row per BillingTeamStatus (dynamic; blank shows as "(Blank)"), largest Total first
      J   No. of Fully Paid Claims           ClaimStatus = Fully Paid
      K   No. of Partially Paid Claims       ClaimStatus = Partially Paid
      L   No. of Patient Responsibility      ClaimStatus = Pat Responsibility (or Patient Responsibility)
@@ -40,6 +39,7 @@
      O1    Fully Denied                     ClaimStatus = Fully Denied
      O2    Partially Denied                 ClaimStatus = Partially Denied
      O3    No Response from Payor           ClaimStatus = No Response
+     O3.{BTS} one row per BillingTeamStatus (dynamic; blank shows as "(Blank)"), largest Total first
 
    Cash Breakdown
      P   Total Billed ($)                   SUM(ChargeAmount)         billed claims
@@ -64,8 +64,10 @@
      AM  Total Pay / Adjudicated Claims     S / (J + N + O1 + O2)
          (Fully Paid + Patient Paid + Fully Denied + Partially Denied claims)
 
-   {PANEL} = UPPER(TRIM(PanelName)); the row shows the name as written in the data.
-   SortOrder = the row's position x 100; panel rows follow B (2000 + rank).
+   {PANEL} / {SUBSTATUS} / {NEWSTATUS} = UPPER(TRIM(value)); the row shows the value as written in the data.
+   SortOrder = the row's position x 100; dynamic rows follow their parent
+   (B 2000 + rank, D 5000 + rank, E 8000 + rank, I 24000 + rank, O3 33000 + rank).
+   {BTS} = UPPER(TRIM(BillingTeamStatus)), '(BLANK)' when blank.
    ============================================================================= */
 SET NOCOUNT ON;
 GO
@@ -141,7 +143,8 @@ GO
    usp_PNC_ES_Load fills #EsLis and #EsClaims. The caller creates both.
    #EsLis carries the sample's status key (St), billed flag (Bill 'B' / 'U' / ''),
    sub status key (Sub), panel key (Panel = UPPER(TRIM(PanelName)), '' when blank) and the
-   panel name as written (PanelLabel).
+   panel name as written (PanelLabel), plus NewStatus / SubStatus as UPPER(TRIM) keys
+   (NsKey / SsKey) and as written (NsLabel / SsLabel).
    ----------------------------------------------------------------------------- */
 CREATE OR ALTER PROCEDURE dbo.usp_PNC_ES_Load
 (
@@ -180,8 +183,9 @@ BEGIN
     DECLARE @HasRep      BIT = CASE WHEN EXISTS (SELECT 1 FROM #Filters WHERE Dim = 'Rep')      THEN 1 ELSE 0 END;
 
     DELETE FROM #EsLis;
-    INSERT INTO #EsLis (ESYear, ESMonth, St, Bill, Sub, Panel, PanelLabel, Cnt)
-    SELECT YEAR(p.PeriodDate), MONTH(p.PeriodDate), k.St, k.Bill, k.Sub, k.Panel, k.PanelLabel, COUNT(*)
+    INSERT INTO #EsLis (ESYear, ESMonth, St, Bill, Sub, Panel, PanelLabel, NsKey, NsLabel, SsKey, SsLabel, Cnt)
+    SELECT YEAR(p.PeriodDate), MONTH(p.PeriodDate), k.St, k.Bill, k.Sub, k.Panel, k.PanelLabel,
+           k.NsKey, k.NsLabel, k.SsKey, k.SsLabel, COUNT(*)
     FROM dbo.LIMSMaster l
     CROSS APPLY (
         SELECT TRY_CAST(l.RequestCollectDate AS DATE) AS Dos,
@@ -210,11 +214,13 @@ BEGIN
                CAST(CASE
                    WHEN p.SS = N'CLAIM SUBMITTED IN HISTORICAL LAB' THEN 'HIST'
                    WHEN p.SS = N'CLAIM SUBMITTED IN PNC LAB' THEN 'PNCLAB'
-                   WHEN p.SS = N'READY TO BILL' THEN 'READY'
-                   WHEN p.SS IN (N'NO INSURANCE INFO', N'MISSING INSURANCE INFO') THEN 'MISSINS'
                    ELSE '' END AS VARCHAR(10)) AS Sub,
                CAST(p.PN AS NVARCHAR(300)) AS Panel,
-               CAST(LTRIM(RTRIM(ISNULL(CONVERT(NVARCHAR(500), l.PanelName), N''))) AS NVARCHAR(300)) AS PanelLabel
+               CAST(LTRIM(RTRIM(ISNULL(CONVERT(NVARCHAR(500), l.PanelName), N''))) AS NVARCHAR(300)) AS PanelLabel,
+               CAST(UPPER(LTRIM(RTRIM(ISNULL(CONVERT(NVARCHAR(255), l.NewStatus), N'')))) AS NVARCHAR(255)) AS NsKey,
+               CAST(LTRIM(RTRIM(ISNULL(CONVERT(NVARCHAR(255), l.NewStatus), N''))) AS NVARCHAR(255)) AS NsLabel,
+               CAST(p.SS AS NVARCHAR(255)) AS SsKey,
+               CAST(LTRIM(RTRIM(ISNULL(CONVERT(NVARCHAR(255), l.SubStatus), N''))) AS NVARCHAR(255)) AS SsLabel
     ) k
     WHERE NULLIF(LTRIM(RTRIM(CONVERT(NVARCHAR(500), l.Accession))), N'') IS NOT NULL
       AND p.Dos IS NOT NULL
@@ -230,7 +236,8 @@ BEGIN
       AND (@HasClinic   = 0 OR LTRIM(RTRIM(ISNULL(CONVERT(NVARCHAR(300), l.ClinicName), N'')))     IN (SELECT Val FROM #Filters WHERE Dim = 'Clinic'))
       AND (@HasProvider = 0 OR LTRIM(RTRIM(ISNULL(CONVERT(NVARCHAR(300), l.DoctorFullName), N''))) IN (SELECT Val FROM #Filters WHERE Dim = 'Provider'))
       AND (@HasRep      = 0 OR LTRIM(RTRIM(ISNULL(CONVERT(NVARCHAR(300), l.SalesRepName), N'')))   IN (SELECT Val FROM #Filters WHERE Dim = 'Rep'))
-    GROUP BY YEAR(p.PeriodDate), MONTH(p.PeriodDate), k.St, k.Bill, k.Sub, k.Panel, k.PanelLabel
+    GROUP BY YEAR(p.PeriodDate), MONTH(p.PeriodDate), k.St, k.Bill, k.Sub, k.Panel, k.PanelLabel,
+             k.NsKey, k.NsLabel, k.SsKey, k.SsLabel
     OPTION (RECOMPILE);
 
     DELETE FROM #EsClaims;
@@ -252,14 +259,17 @@ BEGIN
             LTRIM(RTRIM(ISNULL(CONVERT(NVARCHAR(300), c.Panelname), N'')))         AS PanelFilter,
             LTRIM(RTRIM(ISNULL(CONVERT(NVARCHAR(300), c.ClinicName), N'')))        AS ClinicFilter,
             LTRIM(RTRIM(ISNULL(CONVERT(NVARCHAR(300), c.ReferringProvider), N''))) AS ProviderFilter,
-            LTRIM(RTRIM(ISNULL(CONVERT(NVARCHAR(300), c.SalesRepname), N'')))      AS RepFilter
+            LTRIM(RTRIM(ISNULL(CONVERT(NVARCHAR(300), c.SalesRepname), N'')))      AS RepFilter,
+            LTRIM(RTRIM(ISNULL(CONVERT(NVARCHAR(255), c.BillingTeamStatus), N''))) AS Bts
         FROM dbo.ClaimLevelData c
         WHERE NULLIF(LTRIM(RTRIM(CONVERT(NVARCHAR(255), c.ClaimID))), N'') IS NOT NULL
     )
     INSERT INTO #EsClaims
-        (ESYear, ESMonth, IsBilled, ClaimStatus, ClaimCnt, ChargeAmount, InsurancePayment, PatientPaymentBilled,
+        (ESYear, ESMonth, IsBilled, ClaimStatus, BtsKey, BtsLabel, ClaimCnt, ChargeAmount, InsurancePayment, PatientPaymentBilled,
          InsuranceAdjustments, PatientBalance, InsuranceBalance)
     SELECT YEAR(n.PeriodDate), MONTH(n.PeriodDate), b.IsBilled, n.ClaimStatus,
+           CASE WHEN n.Bts = N'' THEN N'(BLANK)' ELSE UPPER(n.Bts) END,
+           CASE WHEN n.Bts = N'' THEN N'(Blank)' ELSE n.Bts END,
            COUNT(*),
            SUM(n.ChargeAmount), SUM(n.InsurancePayment),
            SUM(CASE WHEN n.FirstBill IS NOT NULL THEN n.PatientPayment ELSE 0 END),
@@ -279,7 +289,7 @@ BEGIN
       AND (@HasClinic   = 0 OR n.ClinicFilter   IN (SELECT Val FROM #Filters WHERE Dim = 'Clinic'))
       AND (@HasProvider = 0 OR n.ProviderFilter IN (SELECT Val FROM #Filters WHERE Dim = 'Provider'))
       AND (@HasRep      = 0 OR n.RepFilter      IN (SELECT Val FROM #Filters WHERE Dim = 'Rep'))
-    GROUP BY YEAR(n.PeriodDate), MONTH(n.PeriodDate), b.IsBilled, n.ClaimStatus
+    GROUP BY YEAR(n.PeriodDate), MONTH(n.PeriodDate), b.IsBilled, n.ClaimStatus, n.Bts
     OPTION (RECOMPILE);
 END;
 GO
@@ -302,16 +312,7 @@ BEGIN
         ISNULL(SUM(CASE WHEN St = 'INS' AND Bill = 'B' AND Sub = 'HIST'    THEN Cnt END), 0) AS L_C1,
         ISNULL(SUM(CASE WHEN St = 'INS' AND Bill = 'B' AND Sub = 'PNCLAB'  THEN Cnt END), 0) AS L_C2,
         ISNULL(SUM(CASE WHEN St = 'INS' AND Bill = 'U' THEN Cnt END), 0) AS L_D,
-        ISNULL(SUM(CASE WHEN St = 'INS' AND Bill = 'U' AND Sub = 'READY'   THEN Cnt END), 0) AS L_D1,
-        ISNULL(SUM(CASE WHEN St = 'INS' AND Bill = 'U' AND Sub = 'MISSINS' THEN Cnt END), 0) AS L_D2,
-        ISNULL(SUM(CASE WHEN St <> 'INS' THEN Cnt END), 0) AS L_E,
-        ISNULL(SUM(CASE WHEN St = 'DELREJ'  THEN Cnt END), 0) AS L_E1,
-        ISNULL(SUM(CASE WHEN St = 'CLIENT'  THEN Cnt END), 0) AS L_E2,
-        ISNULL(SUM(CASE WHEN St = 'SYS'     THEN Cnt END), 0) AS L_E3,
-        ISNULL(SUM(CASE WHEN St = 'SELF'    THEN Cnt END), 0) AS L_E4,
-        ISNULL(SUM(CASE WHEN St = 'MISSACC' THEN Cnt END), 0) AS L_E5,
-        ISNULL(SUM(CASE WHEN St = 'YET'     THEN Cnt END), 0) AS L_E6,
-        ISNULL(SUM(CASE WHEN St = 'DUP'     THEN Cnt END), 0) AS L_E7
+        ISNULL(SUM(CASE WHEN St <> 'INS' THEN Cnt END), 0) AS L_E
     INTO #LisM
     FROM #EsLis
     GROUP BY GROUPING SETS ((ESYear, ESMonth), (ESYear), ());
@@ -349,9 +350,7 @@ BEGIN
     SELECT COALESCE(l.Y, c.Y) AS Y, COALESCE(l.M, c.M) AS M,
            ISNULL(l.L_A, 0) L_A, ISNULL(l.L_B, 0) L_B,
            ISNULL(l.L_C, 0) L_C, ISNULL(l.L_C1, 0) L_C1, ISNULL(l.L_C2, 0) L_C2,
-           ISNULL(l.L_D, 0) L_D, ISNULL(l.L_D1, 0) L_D1, ISNULL(l.L_D2, 0) L_D2,
-           ISNULL(l.L_E, 0) L_E, ISNULL(l.L_E1, 0) L_E1, ISNULL(l.L_E2, 0) L_E2, ISNULL(l.L_E3, 0) L_E3,
-           ISNULL(l.L_E4, 0) L_E4, ISNULL(l.L_E5, 0) L_E5, ISNULL(l.L_E6, 0) L_E6, ISNULL(l.L_E7, 0) L_E7,
+           ISNULL(l.L_D, 0) L_D, ISNULL(l.L_E, 0) L_E,
            ISNULL(c.P_F, 0) P_F, ISNULL(c.P_I, 0) P_I, ISNULL(c.P_J, 0) P_J, ISNULL(c.P_K, 0) P_K,
            ISNULL(c.P_L, 0) P_L, ISNULL(c.P_M, 0) P_M, ISNULL(c.P_MP, 0) P_MP, ISNULL(c.P_N, 0) P_N,
            ISNULL(c.P_O1, 0) P_O1, ISNULL(c.P_O2, 0) P_O2, ISNULL(c.P_O3, 0) P_O3,
@@ -378,16 +377,7 @@ BEGIN
         ('LIS', 'C1',  N'  Claim Submitted in Historical Lab',    41, CAST(p.L_C1 AS DECIMAL(38,6)), p.L_C1),
         ('LIS', 'C2',  N'  Claim Submitted in PNC Lab',           42, CAST(p.L_C2 AS DECIMAL(38,6)), p.L_C2),
         ('LIS', 'D',   N'Unbilled',                               50, CAST(p.L_D AS DECIMAL(38,6)), p.L_D),
-        ('LIS', 'D1',  N'  Ready to Bill',                        60, CAST(p.L_D1 AS DECIMAL(38,6)), p.L_D1),
-        ('LIS', 'D2',  N'  Missing Insurance Info',               70, CAST(p.L_D2 AS DECIMAL(38,6)), p.L_D2),
         ('LIS', 'E',   N'Other Samples',                          80, CAST(p.L_E AS DECIMAL(38,6)), p.L_E),
-        ('LIS', 'E1',  N'  Deleted / Rejected',                   90, CAST(p.L_E1 AS DECIMAL(38,6)), p.L_E1),
-        ('LIS', 'E2',  N'  Client Bill',                         100, CAST(p.L_E2 AS DECIMAL(38,6)), p.L_E2),
-        ('LIS', 'E3',  N'  System Test',                         110, CAST(p.L_E3 AS DECIMAL(38,6)), p.L_E3),
-        ('LIS', 'E4',  N'  Self Pay',                            120, CAST(p.L_E4 AS DECIMAL(38,6)), p.L_E4),
-        ('LIS', 'E5',  N'  Missing Accession',                   130, CAST(p.L_E5 AS DECIMAL(38,6)), p.L_E5),
-        ('LIS', 'E6',  N'  Yet to be Validated',                 140, CAST(p.L_E6 AS DECIMAL(38,6)), p.L_E6),
-        ('LIS', 'E7',  N'  Duplicate',                           150, CAST(p.L_E7 AS DECIMAL(38,6)), p.L_E7),
 
         ('PMS', 'F',   N'No. of Billed Claims',                   210, CAST(p.P_F AS DECIMAL(38,6)), p.P_F),
         ('PMS', 'G',   N'Billed Mismatches - Duplicates',         220, CAST(p.P_F - p.L_C AS DECIMAL(38,6)), p.P_F - p.L_C),
@@ -455,6 +445,78 @@ BEGIN
     JOIN #PanelLabel pl ON pl.Panel = n.Panel
     CROSS JOIN (SELECT Y, M FROM #Per) p
     LEFT JOIN #LisP l ON l.Panel = n.Panel AND l.Y = p.Y AND l.M = p.M;
+
+    /* ---- Unbilled SubStatus rows (D.{SUBSTATUS}) and Other Samples NewStatus rows (E.{NEWSTATUS})
+            (dynamic) - largest Grand Total first ---------------------------------------------- */
+    DROP TABLE IF EXISTS #Grp;
+    SELECT CAST('D' AS CHAR(1)) AS Parent, SsKey AS GKey, SsLabel AS Label, ESYear, ESMonth, Cnt
+    INTO #Grp
+    FROM #EsLis
+    WHERE St = 'INS' AND Bill = 'U' AND SsKey NOT IN (N'', N'-')
+    UNION ALL
+    SELECT 'E', NsKey, NsLabel, ESYear, ESMonth, Cnt
+    FROM #EsLis
+    WHERE St <> 'INS' AND NsKey NOT IN (N'', N'-', N'NULL');
+
+    DROP TABLE IF EXISTS #GrpM;
+    SELECT Parent, GKey, ISNULL(ESYear, 0) AS Y, CASE WHEN GROUPING(ESMonth) = 1 THEN 0 ELSE ESMonth END AS M,
+           SUM(Cnt) AS Cnt
+    INTO #GrpM
+    FROM #Grp
+    GROUP BY GROUPING SETS ((Parent, GKey, ESYear, ESMonth), (Parent, GKey, ESYear), (Parent, GKey));
+
+    DROP TABLE IF EXISTS #GrpR;
+    SELECT g.Parent, g.GKey, lb.Label,
+           ROW_NUMBER() OVER (PARTITION BY g.Parent ORDER BY g.Cnt DESC, lb.Label) AS Rnk
+    INTO #GrpR
+    FROM #GrpM g
+    CROSS APPLY (SELECT MIN(x.Label) AS Label FROM #Grp x WHERE x.Parent = g.Parent AND x.GKey = g.GKey) lb
+    WHERE g.Y = 0 AND g.M = 0;
+
+    INSERT INTO #EsOut (Category, RowCode, Description, SortOrder, ESYear, ESMonth, MetricValue, ClaimCount)
+    SELECT 'LIS', r.Parent + N'.' + r.GKey, N'  ' + LEFT(r.Label, 298),
+           CASE r.Parent WHEN 'D' THEN 5000 ELSE 8000 END + r.Rnk,
+           p.Y, p.M, CAST(ISNULL(g.Cnt, 0) AS DECIMAL(18,2)), ISNULL(g.Cnt, 0)
+    FROM #GrpR r
+    CROSS JOIN (SELECT Y, M FROM #Per) p
+    LEFT JOIN #GrpM g ON g.Parent = r.Parent AND g.GKey = r.GKey AND g.Y = p.Y AND g.M = p.M;
+
+    /* ---- BillingTeamStatus rows under PMS I (I.{BTS}) and O3 (O3.{BTS}) (dynamic) -
+            largest Grand Total first --------------------------------------------------- */
+    DROP TABLE IF EXISTS #Bts;
+    SELECT CAST('I' AS VARCHAR(2)) AS Parent, BtsKey, BtsLabel, ESYear, ESMonth, ClaimCnt
+    INTO #Bts
+    FROM #EsClaims
+    WHERE IsBilled = 0
+    UNION ALL
+    SELECT 'O3', BtsKey, BtsLabel, ESYear, ESMonth, ClaimCnt
+    FROM #EsClaims
+    WHERE ClaimStatus = N'NO RESPONSE';
+
+    DROP TABLE IF EXISTS #BtsM;
+    SELECT Parent, BtsKey, ISNULL(ESYear, 0) AS Y, CASE WHEN GROUPING(ESMonth) = 1 THEN 0 ELSE ESMonth END AS M,
+           SUM(ClaimCnt) AS Cnt
+    INTO #BtsM
+    FROM #Bts
+    GROUP BY GROUPING SETS ((Parent, BtsKey, ESYear, ESMonth), (Parent, BtsKey, ESYear), (Parent, BtsKey));
+
+    DROP TABLE IF EXISTS #BtsR;
+    SELECT b.Parent, b.BtsKey, lb.Label,
+           ROW_NUMBER() OVER (PARTITION BY b.Parent ORDER BY b.Cnt DESC, lb.Label) AS Rnk
+    INTO #BtsR
+    FROM #BtsM b
+    CROSS APPLY (SELECT MIN(x.BtsLabel) AS Label FROM #Bts x WHERE x.Parent = b.Parent AND x.BtsKey = b.BtsKey) lb
+    WHERE b.Y = 0 AND b.M = 0;
+
+    -- I is a top-level row (children indent 2); O3 is already under O (children indent 4).
+    INSERT INTO #EsOut (Category, RowCode, Description, SortOrder, ESYear, ESMonth, MetricValue, ClaimCount)
+    SELECT 'PMS', r.Parent + N'.' + r.BtsKey,
+           CASE r.Parent WHEN 'I' THEN N'  ' ELSE N'    ' END + LEFT(r.Label, 290),
+           CASE r.Parent WHEN 'I' THEN 24000 ELSE 33000 END + r.Rnk,
+           p.Y, p.M, CAST(ISNULL(b.Cnt, 0) AS DECIMAL(18,2)), ISNULL(b.Cnt, 0)
+    FROM #BtsR r
+    CROSS JOIN (SELECT Y, M FROM #Per) p
+    LEFT JOIN #BtsM b ON b.Parent = r.Parent AND b.BtsKey = r.BtsKey AND b.Y = p.Y AND b.M = p.M;
 END;
 GO
 
@@ -471,6 +533,10 @@ BEGIN
         St VARCHAR(10) NOT NULL, Bill CHAR(1) NOT NULL, Sub VARCHAR(10) NOT NULL,
         Panel NVARCHAR(300) COLLATE DATABASE_DEFAULT NOT NULL,
         PanelLabel NVARCHAR(300) COLLATE DATABASE_DEFAULT NOT NULL,
+        NsKey NVARCHAR(255) COLLATE DATABASE_DEFAULT NOT NULL,
+        NsLabel NVARCHAR(255) COLLATE DATABASE_DEFAULT NOT NULL,
+        SsKey NVARCHAR(255) COLLATE DATABASE_DEFAULT NOT NULL,
+        SsLabel NVARCHAR(255) COLLATE DATABASE_DEFAULT NOT NULL,
         Cnt INT NOT NULL
     );
     CREATE TABLE #EsClaims
@@ -478,6 +544,8 @@ BEGIN
         ESYear INT NOT NULL, ESMonth INT NOT NULL,
         IsBilled BIT NOT NULL,
         ClaimStatus NVARCHAR(200) COLLATE DATABASE_DEFAULT NOT NULL,
+        BtsKey NVARCHAR(255) COLLATE DATABASE_DEFAULT NOT NULL,
+        BtsLabel NVARCHAR(255) COLLATE DATABASE_DEFAULT NOT NULL,
         ClaimCnt INT NOT NULL,
         ChargeAmount DECIMAL(18,2) NOT NULL, InsurancePayment DECIMAL(18,2) NOT NULL,
         PatientPaymentBilled DECIMAL(18,2) NOT NULL, InsuranceAdjustments DECIMAL(18,2) NOT NULL,
@@ -584,6 +652,10 @@ BEGIN
         St VARCHAR(10) NOT NULL, Bill CHAR(1) NOT NULL, Sub VARCHAR(10) NOT NULL,
         Panel NVARCHAR(300) COLLATE DATABASE_DEFAULT NOT NULL,
         PanelLabel NVARCHAR(300) COLLATE DATABASE_DEFAULT NOT NULL,
+        NsKey NVARCHAR(255) COLLATE DATABASE_DEFAULT NOT NULL,
+        NsLabel NVARCHAR(255) COLLATE DATABASE_DEFAULT NOT NULL,
+        SsKey NVARCHAR(255) COLLATE DATABASE_DEFAULT NOT NULL,
+        SsLabel NVARCHAR(255) COLLATE DATABASE_DEFAULT NOT NULL,
         Cnt INT NOT NULL
     );
     CREATE TABLE #EsClaims
@@ -591,6 +663,8 @@ BEGIN
         ESYear INT NOT NULL, ESMonth INT NOT NULL,
         IsBilled BIT NOT NULL,
         ClaimStatus NVARCHAR(200) COLLATE DATABASE_DEFAULT NOT NULL,
+        BtsKey NVARCHAR(255) COLLATE DATABASE_DEFAULT NOT NULL,
+        BtsLabel NVARCHAR(255) COLLATE DATABASE_DEFAULT NOT NULL,
         ClaimCnt INT NOT NULL,
         ChargeAmount DECIMAL(18,2) NOT NULL, InsurancePayment DECIMAL(18,2) NOT NULL,
         PatientPaymentBilled DECIMAL(18,2) NOT NULL, InsuranceAdjustments DECIMAL(18,2) NOT NULL,

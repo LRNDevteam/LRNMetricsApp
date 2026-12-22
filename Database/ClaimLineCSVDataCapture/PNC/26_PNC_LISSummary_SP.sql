@@ -20,27 +20,20 @@
      *      Claim Submitted in Historical Lab ... AND SubStatus = Claim Submitted in Historical Lab
      *      Claim Submitted in PNC Lab      ... AND SubStatus = Claim Submitted in PNC Lab
      2    Unbilled                          ... AND BillCategory = Unbilled
-     *      Ready to Bill                   ... AND SubStatus = Ready to Bill
-     *      No Insurance Info               ... AND SubStatus = No Insurance Info OR Missing Insurance Info
-     B  Deleted / Rejected                  NewStatus = Deleted / Rejected
-     1    Billed                            ... AND BillCategory = Billed
-     C  Client Bill                         NewStatus = Client Bill
-     1    Billed                            ... AND BillCategory = Billed
-     D  System Test                         NewStatus = System Test
-     1    Billed                            ... AND BillCategory = Billed
-     E  Self Pay                            NewStatus = Self Pay
-     1    Billed                            ... AND BillCategory = Billed
-     F  Missing Accession                   NewStatus = Missing Accession
-     G  Yet to be Validated                 NewStatus = Yet to be Validated
-     1    Billed                            ... AND BillCategory = Billed
-     H  Duplicate                           NewStatus = Duplicate (sheet spells it Dublicate)
-     1    Billed                            ... AND BillCategory = Billed
+     *      one bullet per SubStatus        ... AND SubStatus = <value>, every SubStatus except '-' / blank
+     B, C, ... one row per other NewStatus  NewStatus = <value>, every NewStatus except Billable and
+                                            '-' / NULL / blank, by total descending (Deleted / Rejected,
+                                            Client Bill, System Test, Self Pay, Missing Accession, ...)
+     1    Billed                            ... AND BillCategory = Billed (shown for every group)
         Total Samples                       all samples (returned as the grand-total row)
 
-   Billable > Billed and Billable > Unbilled are a SubStatus breakdown: the named bullets
-   above are always shown, and any other SubStatus found under them gets its own bullet
-   (by total descending) so the bullets always add up to their parent row.
-   Row order is fixed as listed (A-H), Total Samples last.
+   Billable > Billed and Billable > Unbilled are a SubStatus breakdown. Billed always shows
+   its two named bullets and any other SubStatus found gets its own bullet. Unbilled has no
+   fixed bullets: it groups by SubStatus (by total descending) and leaves out '-' / blank,
+   so its bullets add up to Unbilled minus the '-' / blank samples.
+   Row order: A Billable first, then the NewStatus groups, Total Samples last. NewStatus matching
+   ignores case, spaces and hyphens; Rejected/Deleted, Client Bills and Dublicate fold into
+   Deleted / Rejected, Client Bill and Duplicate.
 
    Objects:
      dbo.PNC_LIS_StatusSummary      day x dimension x status aggregate
@@ -165,23 +158,20 @@ BEGIN
 	GROUP BY YEAR(a.GroupDate), MONTH(a.GroupDate),
 			 a.NewStatus, a.BillCategory, a.SubStatus;
 
-	-- Status keys ignore spaces and hyphens, so "Deleted/Rejected" and "Self-Pay" still match.
+	-- Status keys ignore case, spaces and hyphens, so "Deleted/Rejected" and "Self-Pay" still match.
+	-- '' = NewStatus '-' / NULL / blank: counted in Total Samples only.
 	DROP TABLE IF EXISTS #C;
-	SELECT f.Y, f.M, f.Cnt, s.St, s.Bc, s.SubName
+	SELECT f.Y, f.M, f.Cnt, s.St, f.NewStatus, s.Bc, s.SubName
 	INTO #C
 	FROM #F f
-	CROSS APPLY (SELECT K = REPLACE(REPLACE(f.NewStatus, N' ', N''), N'-', N'')) k
+	CROSS APPLY (SELECT K = UPPER(REPLACE(REPLACE(f.NewStatus, N' ', N''), N'-', N''))) k
 	CROSS APPLY (SELECT
 		St = CASE
-				WHEN k.K = N'Billable' THEN 'BILLABLE'
-				WHEN k.K IN (N'Deleted/Rejected', N'Rejected/Deleted') THEN 'DELREJ'
-				WHEN k.K IN (N'ClientBill', N'ClientBills') THEN 'CLIENT'
-				WHEN k.K = N'SystemTest' THEN 'SYS'
-				WHEN k.K = N'SelfPay' THEN 'SELFPAY'
-				WHEN k.K = N'MissingAccession' THEN 'MISSACC'
-				WHEN k.K IN (N'YettobeValidated', N'YesttobeValidated', N'YettoBeValidate', N'Yetbevalidated') THEN 'YET'
-				WHEN k.K IN (N'Duplicate', N'Dublicate') THEN 'DUP'
-				ELSE ''
+				WHEN k.K IN (N'', N'NULL') THEN N''
+				WHEN k.K = N'REJECTED/DELETED' THEN N'DELETED/REJECTED'
+				WHEN k.K = N'CLIENTBILLS' THEN N'CLIENTBILL'
+				WHEN k.K = N'DUBLICATE' THEN N'DUPLICATE'
+				ELSE k.K
 			 END,
 		Bc = CASE
 				WHEN f.BillCategory = N'Billed' THEN 'B'
@@ -189,7 +179,6 @@ BEGIN
 				ELSE ''
 			 END,
 		SubName = CASE
-				WHEN f.SubStatus IN (N'No Insurance Info', N'Missing Insurance Info') THEN N'No Insurance Info'
 				WHEN f.SubStatus IN (N'', N'-') THEN N'Blank'
 				ELSE f.SubStatus
 			 END) s;
@@ -205,7 +194,7 @@ BEGIN
 		RowLevel     INT            NOT NULL,
 		Logic        NVARCHAR(1000) NOT NULL,
 		IsGrandTotal INT            NOT NULL,
-		St           VARCHAR(10)    NULL,
+		St           NVARCHAR(255)  COLLATE DATABASE_DEFAULT NULL,
 		Bc           CHAR(1)        NULL,
 		SubName      NVARCHAR(255)  NULL
 	);
@@ -218,36 +207,46 @@ BEGIN
 		( 1101, @B,   N'Claim Submitted in Historical Lab', 2, N'NewStatus = Billable AND BillCategory = Billed AND SubStatus = Claim Submitted in Historical Lab', 0, 'BILLABLE', 'B', N'Claim Submitted in Historical Lab'),
 		( 1102, @B,   N'Claim Submitted in PNC Lab',        2, N'NewStatus = Billable AND BillCategory = Billed AND SubStatus = Claim Submitted in PNC Lab', 0, 'BILLABLE', 'B', N'Claim Submitted in PNC Lab'),
 		( 1200, N'2', N'Unbilled',                          1, N'NewStatus = Billable AND BillCategory = Unbilled', 0, 'BILLABLE', 'U', NULL),
-		( 1201, @B,   N'Ready to Bill',                     2, N'NewStatus = Billable AND BillCategory = Unbilled AND SubStatus = Ready to Bill', 0, 'BILLABLE', 'U', N'Ready to Bill'),
-		( 1202, @B,   N'No Insurance Info',                 2, N'NewStatus = Billable AND BillCategory = Unbilled AND SubStatus = No Insurance Info OR Missing Insurance Info', 0, 'BILLABLE', 'U', N'No Insurance Info'),
-		( 2000, N'B', N'Deleted / Rejected',                0, N'NewStatus = Deleted / Rejected', 0, 'DELREJ', NULL, NULL),
-		( 2100, N'1', N'Billed',                            1, N'NewStatus = Deleted / Rejected AND BillCategory = Billed', 0, 'DELREJ', 'B', NULL),
-		( 3000, N'C', N'Client Bill',                       0, N'NewStatus = Client Bill', 0, 'CLIENT', NULL, NULL),
-		( 3100, N'1', N'Billed',                            1, N'NewStatus = Client Bill AND BillCategory = Billed', 0, 'CLIENT', 'B', NULL),
-		( 4000, N'D', N'System Test',                       0, N'NewStatus = System Test', 0, 'SYS', NULL, NULL),
-		( 4100, N'1', N'Billed',                            1, N'NewStatus = System Test AND BillCategory = Billed', 0, 'SYS', 'B', NULL),
-		( 5000, N'E', N'Self Pay',                          0, N'NewStatus = Self Pay', 0, 'SELFPAY', NULL, NULL),
-		( 5100, N'1', N'Billed',                            1, N'NewStatus = Self Pay AND BillCategory = Billed', 0, 'SELFPAY', 'B', NULL),
-		( 6000, N'F', N'Missing Accession',                 0, N'NewStatus = Missing Accession', 0, 'MISSACC', NULL, NULL),
-		( 7000, N'G', N'Yet to be Validated',               0, N'NewStatus = Yet to be Validated', 0, 'YET', NULL, NULL),
-		( 7100, N'1', N'Billed',                            1, N'NewStatus = Yet to be Validated AND BillCategory = Billed', 0, 'YET', 'B', NULL),
-		( 8000, N'H', N'Duplicate',                         0, N'NewStatus = Duplicate', 0, 'DUP', NULL, NULL),
-		( 8100, N'1', N'Billed',                            1, N'NewStatus = Duplicate AND BillCategory = Billed', 0, 'DUP', 'B', NULL),
 		(99999, N'',  N'Total Samples',                     0, N'Total Samples', 1, NULL, NULL, NULL);
 
-	-- SubStatus breakdown: any other Sub Status under Billable > Billed / Unbilled gets its own bullet.
+	-- Every other NewStatus (except '-' / NULL / blank) is a group row B, C, D, ... by total descending,
+	-- each with a Billed sub-row.
+	DROP TABLE IF EXISTS #S;
+	SELECT x.St, x.Label, ROW_NUMBER() OVER (ORDER BY x.Total DESC, x.Label) AS Rnk
+	INTO #S
+	FROM (SELECT c.St, MIN(c.NewStatus) AS Label, SUM(c.Cnt) AS Total
+		  FROM #C c
+		  WHERE c.St NOT IN (N'', N'BILLABLE')
+		  GROUP BY c.St) x;
+
 	INSERT INTO #D (Seq, Code, Description, RowLevel, Logic, IsGrandTotal, St, Bc, SubName)
-	SELECT p.Seq + 2 + ROW_NUMBER() OVER (PARTITION BY x.Bc ORDER BY x.Total DESC, x.SubName),
+	SELECT (s.Rnk + 1) * 1000 + r.Lvl,
+		   CASE WHEN r.Lvl = 100 THEN N'1' WHEN s.Rnk <= 25 THEN NCHAR(65 + s.Rnk) ELSE N'' END,
+		   CASE WHEN r.Lvl = 100 THEN N'Billed' ELSE LEFT(s.Label, 300) END,
+		   CASE WHEN r.Lvl = 100 THEN 1 ELSE 0 END,
+		   N'NewStatus = ' + s.Label + CASE WHEN r.Lvl = 100 THEN N' AND BillCategory = Billed' ELSE N'' END,
+		   0, s.St, CASE WHEN r.Lvl = 100 THEN 'B' END, NULL
+	FROM #S s
+	CROSS JOIN (VALUES (0), (100)) r(Lvl)
+	WHERE s.Rnk <= 97;
+
+	-- SubStatus breakdown: any other Sub Status under Billable > Billed / Unbilled gets its own bullet,
+	-- after the named ones. Unbilled leaves out '-' / blank.
+	INSERT INTO #D (Seq, Code, Description, RowLevel, Logic, IsGrandTotal, St, Bc, SubName)
+	SELECT p.Seq + n.Named + ROW_NUMBER() OVER (PARTITION BY x.Bc ORDER BY x.Total DESC, x.SubName),
 		   @B, x.SubName, 2,
 		   p.Logic + N' AND SubStatus = ' + x.SubName,
 		   0, 'BILLABLE', x.Bc, x.SubName
 	FROM (SELECT c.Bc, c.SubName, SUM(c.Cnt) AS Total
 		  FROM #C c
 		  WHERE c.St = 'BILLABLE' AND c.Bc IN ('B', 'U')
+		    AND NOT (c.Bc = 'U' AND c.SubName = N'Blank')
 		    AND NOT EXISTS (SELECT 1 FROM #D d
 							WHERE d.St = 'BILLABLE' AND d.Bc = c.Bc AND d.SubName = c.SubName)
 		  GROUP BY c.Bc, c.SubName) x
-	JOIN #D p ON p.St = 'BILLABLE' AND p.Bc = x.Bc AND p.SubName IS NULL;
+	JOIN #D p ON p.St = 'BILLABLE' AND p.Bc = x.Bc AND p.SubName IS NULL
+	CROSS APPLY (SELECT COUNT(*) AS Named FROM #D d
+				 WHERE d.St = 'BILLABLE' AND d.Bc = x.Bc AND d.SubName IS NOT NULL) n;
 
 	-- Month columns, year columns (RowMonth = 0) and the grand total (0, 0).
 	DROP TABLE IF EXISTS #P;
@@ -283,7 +282,7 @@ BEGIN
 	SELECT ISNULL(SUM(Cnt), 0) AS TotalSamples,
 		   ISNULL(SUM(CASE WHEN St = 'BILLABLE' AND Bc = 'B' THEN Cnt END), 0) AS BilledCount,
 		   ISNULL(SUM(CASE WHEN St = 'BILLABLE' AND Bc = 'U' THEN Cnt END), 0) AS UnbilledCount,
-		   ISNULL(SUM(CASE WHEN St = 'SELFPAY' THEN Cnt END), 0) AS SelfPayCount
+		   ISNULL(SUM(CASE WHEN St = N'SELFPAY' THEN Cnt END), 0) AS SelfPayCount
 	FROM #C;
 END;
 GO

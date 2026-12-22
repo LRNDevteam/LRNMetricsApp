@@ -167,6 +167,52 @@
                     <strong>Sorted by:</strong> Claim Count DESC
                 </div>
             }
+            else if (Model.CptPaymentPct.Count > 0 && Model.IsCoreBioLab)
+            {
+                var cbRows = Model.CptPaymentPct;
+                var cbGrandPct = cbRows[0].TotalPaymentPctFromSp
+                    ?? (cbRows.Sum(r => r.SumServiceUnits) == 0
+                        ? 0m
+                        : Math.Round(cbRows.Sum(r => (r.SnapshotPaymentPct ?? 0m) * r.SumServiceUnits) / cbRows.Sum(r => r.SumServiceUnits), 2));
+                <div class="cs-rpt-wrap">
+                    <div class="cs-rpt-scroll">
+                        <table class="cs-rpt-table">
+                            <thead>
+                                <tr>
+                                    <th>CPT Code</th>
+                                    <th>Sum of Units</th>
+                                    <th>Average Payment %</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var row in cbRows)
+                                {
+                                    <tr>
+                                        <td style="text-align:left;font-weight:600">@row.CptCode</td>
+                                        <td style="text-align:right">@row.SumServiceUnits.N0OrDash()</td>
+                                        <td style="text-align:right">@((row.SnapshotPaymentPct ?? 0m).ToString("0.00"))%</td>
+                                    </tr>
+                                }
+                            </tbody>
+                            <tfoot>
+                                <tr style="background:linear-gradient(135deg,#0a1628 0%,#0e3460 50%,#0d5c74 100%);color:#fff;font-weight:700">
+                                    <td style="text-align:left;color:#fff">Grand Total</td>
+                                    <td style="text-align:right;color:#fff">@cbRows.Sum(r => r.SumServiceUnits).N0OrDash()</td>
+                                    <td style="text-align:right;color:#fff">@cbGrandPct.ToString("0.00")%</td>
+                                </tr>
+                            </tfoot>
+                        </table>
+                    </div>
+                </div>
+
+                <div class="mt-2" style="font-size:.68rem; color:#94a3b8">
+                    <strong>Source:</strong> Line Level Data &bull;
+                    <strong>Filter:</strong> InsurancePayment &gt; 0 &bull;
+                    <strong>Rows:</strong> CPT Code &bull;
+                    <strong>Values:</strong> Sum of Units, Average of PaymentPercent &bull;
+                    <strong>Sorted by:</strong> Sum of Units DESC
+                </div>
+            }
             else if (Model.CptPaymentPct.Count > 0 && Model.UsesCoreBioCollectionLayout)
             {
                 <div class="cs-rpt-wrap">

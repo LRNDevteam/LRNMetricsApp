@@ -2,9 +2,10 @@
    CoreBio - Unbilled X Aging
    Database : CoreBio        Requires : 05_CoreBio_ProductionBase.sql
 
-   Filter  : BilledStatus = Unbilled
+   Filter  : BilledStatus IN (Unbilled, Unbilled - Self Pay)
+             OR FirstBilledDate is blank
    Rows    : PayerName_Raw
-   Columns : AgingDOS (Current / 30+ / 60+ / 90+ / 120+). The Aging column is empty.
+   Columns : Aging (AgingDOS when Aging is blank)
    Values  : COUNT(DISTINCT ClaimID), SUM(ChargeAmount); sorted by claim count
 
    Result contract: PayerName, AgingBucket, ClaimCount, TotalCharges
@@ -62,7 +63,7 @@ BEGIN
            SUM(ChargeAmount)                AS TotalCharges
     FROM   dbo.fn_CB_ProductionClaims(@PayerNames, @PanelNames, @DosFrom, @DosTo,
                                        @FirstBillFrom, @FirstBillTo, @FirstBilledFrom, @FirstBilledTo)
-    WHERE  IsUnbilled = 1
+    WHERE  IsProductionUnbilled = 1
     GROUP  BY PayerName, AgingDOS
     ORDER  BY SUM(COUNT(DISTINCT ClaimID)) OVER (PARTITION BY PayerName) DESC, PayerName, AgingBucket;
 END

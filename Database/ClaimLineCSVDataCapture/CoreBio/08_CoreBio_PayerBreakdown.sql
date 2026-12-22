@@ -3,13 +3,15 @@
    Database : CoreBio        Requires : 05_CoreBio_ProductionBase.sql
 
    Payer Breakdown:
-     Filter  : BilledStatus = Billed
+     Filter  : BilledStatus IN (Billed, Billed - Self Pay)
+               OR FirstBilledDate is a date
      Rows    : PayerName_Raw
      Columns : FirstBilledDate month
      Values  : COUNT(DISTINCT ClaimID), SUM(ChargeAmount); sorted by claim count
 
    Panel X Payer:
-     Filter  : none
+     Filter  : BilledStatus IN (Billed, Billed - Self Pay)
+               OR FirstBilledDate is a date
      Rows    : PayerName_Raw
      Columns : Panelname
      Values  : COUNT(DISTINCT ClaimID), SUM(ChargeAmount); sorted by claim count
@@ -81,7 +83,7 @@ BEGIN
            SUM(ChargeAmount)                  AS TotalCharges
     FROM   dbo.fn_CB_ProductionClaims(@PayerNames, @PanelNames, @DosFrom, @DosTo,
                                        @FirstBillFrom, @FirstBillTo, @FirstBilledFrom, @FirstBilledTo)
-    WHERE  IsBilled = 1
+    WHERE  IsProductionBilled = 1
       AND  FirstBilledDate IS NOT NULL
     GROUP  BY PayerName, FORMAT(FirstBilledDate, 'yyyy-MM')
     ORDER  BY SUM(COUNT(DISTINCT ClaimID)) OVER (PARTITION BY PayerName) DESC,
@@ -141,6 +143,7 @@ BEGIN
            SUM(ChargeAmount)       AS TotalCharges
     FROM   dbo.fn_CB_ProductionClaims(@PayerNames, @PanelNames, @DosFrom, @DosTo,
                                        @FirstBillFrom, @FirstBillTo, @FirstBilledFrom, @FirstBilledTo)
+    WHERE  IsProductionBilled = 1
     GROUP  BY PayerName, PanelName
     ORDER  BY SUM(COUNT(DISTINCT ClaimID)) OVER (PARTITION BY PayerName) DESC,
               PayerName, PanelName;

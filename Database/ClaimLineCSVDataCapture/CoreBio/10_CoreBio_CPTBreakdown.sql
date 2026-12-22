@@ -5,7 +5,9 @@
    Source  : Line Level
    Filter  : none
    Rows    : CPT Code, sorted by claim count
-   Values  : COUNT(DISTINCT ClaimID), SUM(Units), SUM(ChargeAmount)
+   Columns : none (totals only)
+   Values  : COUNT(DISTINCT ClaimID), SUM(ChargeAmount)
+             SUM(Units) stays on the result so the current CPT page contract is unchanged.
 
    usp_GetCB_CPTBreakdownTotals is what the page reads:
      RowType, CPTCode, ClaimCount, TotalCharges, SortOrder, TotalUnits

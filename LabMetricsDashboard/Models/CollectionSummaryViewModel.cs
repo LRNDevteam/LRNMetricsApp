@@ -151,12 +151,13 @@ public sealed class CollectionSummaryViewModel
     /// <summary>Panel Average tab (see <see cref="LabCollectionPrefix.ShowsPanelAverage"/>).</summary>
     public bool ShowPanelAverage => LabCollectionPrefix.ShowsPanelAverage(SelectedLab);
 
-    /// <summary>"Posted Date" (Analyze Pathology, PaymentPostedDate) or "Check Date".</summary>
+    /// <summary>"Posted Date" (PaymentPostedDate) or "Check Date".</summary>
     public string PostedDateLabel => LabCollectionPrefix.CollectionPostedDateLabel(SelectedLab);
 
     /// <summary>Base filter of the Monthly Claim Volume tab (its footer), shown when the tab has no rows.</summary>
     public string MonthlyClaimVolumeFilterText =>
         IsPncLab ? "InsurancePayment > 0 \u00B7 CheckDate from 2024 to the week-range end date"
+        : IsCoreBioLab ? "InsurancePayment > 0 \u00B7 PaymentPostedDate is a valid date"
         : UsesCoreBioCollectionLayout ? $"InsurancePayment > 0 \u00B7 CheckDate in {DateTime.Today.Year - 1} or {DateTime.Today.Year}"
         : IsWellHealthLab ? "InsurancePayment > 0 \u00B7 PaymentPostedDate is a valid date"
         : UsesSpCollectionLogic ? "InsurancePayment \u2260 0 \u00B7 PaymentPostedDate is a valid date"
@@ -168,6 +169,7 @@ public sealed class CollectionSummaryViewModel
         IsNorthWestLab ? "InsurancePayment > 0 \u00B7 PostedWeek, else Check Date, in the last 4 Thursday\u2013Wednesday weeks"
         : IsAugustusLab ? "InsurancePayment > 0 \u00B7 PostedWeek not blank"
         : IsPncLab ? "InsurancePayment > 0 \u00B7 DepositWeek not blank \u00B7 last 4 Wednesday\u2013Tuesday weeks of Check Date"
+        : IsCoreBioLab ? "InsurancePayment > 0 \u00B7 last 4 Wednesday\u2013Tuesday weeks of PaymentPostedDate"
         : UsesCoreBioCollectionLayout ? "InsurancePayment > 0 \u00B7 DepositWeek not blank"
         : IsWellHealthLab ? "InsurancePayment > 0 \u00B7 PaymentPostedDate in the last 4 completed Monday\u2013Sunday weeks"
         : UsesSpCollectionLogic ? "InsurancePayment \u2260 0 \u00B7 PaymentPostedDate in the last 4 completed Monday\u2013Sunday weeks"

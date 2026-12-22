@@ -12,29 +12,29 @@
      usp_RefreshCB_CS_{X}   rebuilds the snapshot (claim-file ingest)
 
    Client sheet (Claim Level Data unless noted; sorted by claim count):
-     1  Monthly                InsurancePayment > 0; CheckDate in the current and previous year
-                               (2025 & 2026); Panelname + top 3 PayerName_Raw; CheckDate month
-     2  Weekly                 InsurancePayment > 0; last 4 Wednesday-Tuesday weeks of CheckDate
-                               where DepositWeek is filled (DepositWeek Week 1-4 = those weeks)
+     1  Monthly                InsurancePayment > 0; PaymentPostedDate is a date;
+                               Panelname + top 3 PayerName_Raw; PaymentPostedDate month
+     2  Weekly                 InsurancePayment > 0; last 4 Wednesday-Tuesday weeks of
+                               PaymentPostedDate, ending at the claim-file week-range end.
+                               The sheet example Nov 6-Dec 15 2026 is not hardcoded.
      3  Top 5 Reimbursement %  InsurancePayment > 0; top 5 PayerName_Raw by claim count;
                                Payment % = Average(PaymentPercent)
      4  Top 5 Insurance by Payments  InsurancePayment > 0; top 5 by claim count;
                                Sum(InsurancePayment)
-     5  No Response Vs Aging   ClaimStatus = No Response; three payers excluded; AgingDOS buckets
-                               (the Aging column is empty); claim count + Sum(InsuranceBalance)
+     5  No Response Vs Aging   ClaimStatus = No Response; BilledStatus Billed or
+                               Billed - Self Pay, or FirstBilledDate is a date; AgingDOS
+                               buckets; claim count + Sum(InsuranceBalance).
+                               InsurancePayment > 0 is not on this row.
      6  Insurance vs Payment % InsurancePayment > 0; claim count + Average(PaymentPercent)
-     7  Panel Vs Payment       ChargeEnteredDate month. Billed = BilledStatus Billed, three payers
-                               excluded: claim count + Sum(ChargeAmount). Paid = InsurancePayment > 0:
-                               claim count + Sum(InsurancePayment)
+     7  Panel Vs Payment       InsurancePayment > 0 and PaymentPostedDate is a date;
+                               Panelname; claim count + Sum(InsurancePayment)
      8  Insurance vs Payment   InsurancePayment > 0; claim count + Sum(InsurancePayment)
-     9  CPT vs Payment         Line Level Data; line InsurancePayment > 0; Sum(Units) and
-                               Sum(InsurancePayment); sorted by units
+     9  CPT vs Payment (%)     Line Level Data; line InsurancePayment > 0; Sum(Units) and
+                               Average(PaymentPercent); sorted by units
     10  Panel Averages         by DOS / by Check Date: BilledStatus Billed; 6 months ending at the
                                billed week-range end date
 
-   Excluded payers: UHP MANAGEMENT, PERENNIAL ADVANTAGE OF OHIO (MEDICARE),
-   NORTH CAROLINA BLUE SHIELD. PaymentPostedDate is empty on this file, so the
-   dashboard Check Date filter applies to CheckDate.
+   The dashboard Check Date filter applies to PaymentPostedDate.
    ============================================================================= */
 SET NOCOUNT ON;
 GO
@@ -94,6 +94,8 @@ RETURN
         PanelName       = n.PanelName,
         ClaimStatus     = LTRIM(RTRIM(c.ClaimStatus)),
         IsBilled        = CAST(CASE WHEN UPPER(LTRIM(RTRIM(ISNULL(c.BilledStatus, N'')))) = N'BILLED' THEN 1 ELSE 0 END AS BIT),
+        IsProductionBilled = CAST(CASE WHEN n.BillStatusNorm IN (N'BILLED', N'BILLED SELF PAY')
+                                         OR n.FirstBill IS NOT NULL THEN 1 ELSE 0 END AS BIT),
         IsExcludedPayer = CAST(CASE WHEN UPPER(n.PayerName) IN (N'UHP MANAGEMENT',
                                                                 N'PERENNIAL ADVANTAGE OF OHIO (MEDICARE)',
                                                                 N'NORTH CAROLINA BLUE SHIELD') THEN 1 ELSE 0 END AS BIT),
@@ -102,6 +104,8 @@ RETURN
         Bucket60        = LTRIM(RTRIM(c.Bucket60)),
         Dos             = n.Dos,
         CheckDt         = n.CheckDt,
+        PostedDt        = n.PostedDt,
+        FirstBill       = n.FirstBill,
         ChargeEnteredDt = n.ChargeEnteredDt,
         DepositWeek     = NULLIF(LTRIM(RTRIM(c.DepositWeek)), N''),
         InsPay          = ISNULL(TRY_CAST(c.InsurancePayment AS DECIMAL(18,2)), 0),
@@ -114,9 +118,13 @@ RETURN
         PayerName       = ISNULL(NULLIF(LTRIM(RTRIM(c.PayerName_Raw)), N''), N'Unknown'),
         PanelName       = ISNULL(NULLIF(LTRIM(RTRIM(c.Panelname)),     N''), N'Unknown'),
         CheckDt         = COALESCE(TRY_CONVERT(DATE, c.CheckDate,         101), TRY_CAST(c.CheckDate         AS DATE)),
+        PostedDt        = COALESCE(TRY_CONVERT(DATE, c.PaymentPostedDate, 101), TRY_CAST(c.PaymentPostedDate AS DATE)),
         ChargeEnteredDt = COALESCE(TRY_CONVERT(DATE, c.ChargeEnteredDate, 101), TRY_CAST(c.ChargeEnteredDate AS DATE)),
         Dos             = COALESCE(TRY_CONVERT(DATE, c.DateofService,     101), TRY_CAST(c.DateofService     AS DATE)),
-        FirstBill       = COALESCE(TRY_CONVERT(DATE, c.FirstBilledDate,   101), TRY_CAST(c.FirstBilledDate   AS DATE))) n
+        FirstBill       = COALESCE(TRY_CONVERT(DATE, c.FirstBilledDate,   101), TRY_CAST(c.FirstBilledDate   AS DATE)),
+        BillStatusNorm  = UPPER(LTRIM(RTRIM(REPLACE(REPLACE(REPLACE(REPLACE(
+                              ISNULL(CONVERT(NVARCHAR(200), c.BilledStatus), N''),
+                              N'-', N' '), N'_', N' '), N'  ', N' '), N'  ', N' '))))) n
     WHERE (NULLIF(LTRIM(RTRIM(@PayerNames)), N'') IS NULL
            OR n.PayerName IN (SELECT LTRIM(RTRIM(value)) FROM STRING_SPLIT(@PayerNames, N'|')))
       AND (NULLIF(LTRIM(RTRIM(@PanelNames)), N'') IS NULL
@@ -125,8 +133,8 @@ RETURN
       AND (@DosTo         IS NULL OR n.Dos       <= @DosTo)
       AND (@FirstBillFrom IS NULL OR n.FirstBill >= @FirstBillFrom)
       AND (@FirstBillTo   IS NULL OR n.FirstBill <= @FirstBillTo)
-      AND (@CheckDateFrom IS NULL OR n.CheckDt   >= @CheckDateFrom)
-      AND (@CheckDateTo   IS NULL OR n.CheckDt   <= @CheckDateTo);
+      AND (@CheckDateFrom IS NULL OR n.PostedDt  >= @CheckDateFrom)
+      AND (@CheckDateTo   IS NULL OR n.PostedDt  <= @CheckDateTo);
 GO
 
 /* =============================================================================
@@ -180,11 +188,12 @@ CREATE TABLE dbo.CB_CS2_InsuranceVsPayment (
 DROP TABLE IF EXISTS dbo.CB_CS2_CptVsPaymentPct;
 CREATE TABLE dbo.CB_CS2_CptVsPaymentPct (
     CPTCode NVARCHAR(500) NOT NULL, SumUnits DECIMAL(18,2) NOT NULL,
-    PaidInsurancePayment DECIMAL(18,2) NOT NULL, PaidChargeAmount DECIMAL(18,2) NOT NULL, SortOrder INT NOT NULL);
+    PaidInsurancePayment DECIMAL(18,2) NOT NULL, PaidChargeAmount DECIMAL(18,2) NOT NULL,
+    PaymentPct DECIMAL(9,2) NOT NULL, TotalPaymentPct DECIMAL(9,2) NOT NULL, SortOrder INT NOT NULL);
 GO
 
 /* =============================================================================
-   1. Monthly (CheckDate month, current and previous year)
+   1. Monthly (PaymentPostedDate month)
    ============================================================================= */
 CREATE OR ALTER PROCEDURE dbo.usp_CB_CS_MonthlyClaimVolume_Compute
     @PayerNames NVARCHAR(MAX) = NULL, @PanelNames NVARCHAR(MAX) = NULL,
@@ -195,20 +204,17 @@ AS
 BEGIN
     SET NOCOUNT ON;
 
-    DECLARE @ToYear INT = YEAR(GETDATE());
-    DECLARE @FromYear INT = @ToYear - 1;
-
     WITH agg AS (
         SELECT PanelName, PayerName,
-               YEAR(CheckDt)            AS BillYear,
-               MONTH(CheckDt)           AS BillMonth,
+               YEAR(PostedDt)           AS BillYear,
+               MONTH(PostedDt)          AS BillMonth,
                COUNT(DISTINCT ClaimKey) AS NoOfClaims,
                SUM(InsPay)              AS InsurancePayment
         FROM dbo.fn_CB_CS_Claims(@PayerNames, @PanelNames, @DosFrom, @DosTo,
                                  @FirstBillFrom, @FirstBillTo, @CheckDateFrom, @CheckDateTo)
         WHERE InsPay > 0
-          AND YEAR(CheckDt) BETWEEN @FromYear AND @ToYear
-        GROUP BY PanelName, PayerName, YEAR(CheckDt), MONTH(CheckDt)
+          AND PostedDt IS NOT NULL
+        GROUP BY PanelName, PayerName, YEAR(PostedDt), MONTH(PostedDt)
     ),
     payer AS (
         SELECT PanelName, PayerName,
@@ -242,8 +248,8 @@ END
 GO
 
 /* =============================================================================
-   2. Weekly (CheckDate, Wednesday-Tuesday weeks)
-      Last 4 weeks ending at the latest week that has DepositWeek filled.
+   2. Weekly (PaymentPostedDate, Wednesday-Tuesday weeks)
+      Last 4 weeks ending at the claim-file week-range end date.
    ============================================================================= */
 CREATE OR ALTER PROCEDURE dbo.usp_CB_CS_WeeklyClaimVolume_Compute
     @PayerNames NVARCHAR(MAX) = NULL, @PanelNames NVARCHAR(MAX) = NULL,
@@ -258,15 +264,31 @@ BEGIN
     DECLARE @Wednesday DATE = '20260916';
 
     SELECT PanelName, PayerName, ClaimKey, InsPay,
-           WeekStart = DATEADD(DAY, -((DATEDIFF(DAY, @Wednesday, CheckDt) % 7 + 7) % 7), CheckDt)
+           WeekStart = DATEADD(DAY, -((DATEDIFF(DAY, @Wednesday, PostedDt) % 7 + 7) % 7), PostedDt)
     INTO #paid
     FROM dbo.fn_CB_CS_Claims(@PayerNames, @PanelNames, @DosFrom, @DosTo,
                              @FirstBillFrom, @FirstBillTo, @CheckDateFrom, @CheckDateTo)
     WHERE InsPay > 0
-      AND CheckDt IS NOT NULL
-      AND DepositWeek IS NOT NULL;
+      AND PostedDt IS NOT NULL;
 
-    DECLARE @LastStart  DATE = (SELECT MAX(WeekStart) FROM #paid);
+    DECLARE @WeekFolder NVARCHAR(200), @WeekEnd DATE;
+    IF OBJECT_ID(N'dbo.LineClaimFileLogs', N'U') IS NOT NULL
+        SELECT TOP 1 @WeekFolder = LTRIM(RTRIM(CAST(WeekFolder AS NVARCHAR(200))))
+        FROM dbo.LineClaimFileLogs
+        WHERE NULLIF(LTRIM(RTRIM(CAST(RunId AS NVARCHAR(50)))), '') IS NOT NULL
+        ORDER BY FileLogId DESC;
+
+    IF CHARINDEX('-', ISNULL(@WeekFolder, '')) > 0
+        SET @WeekEnd = TRY_CONVERT(DATE,
+            REPLACE(LTRIM(RTRIM(RIGHT(@WeekFolder, CHARINDEX('-', REVERSE(@WeekFolder)) - 1))), '.', '/'), 101);
+
+    IF @WeekEnd IS NULL
+        SET @WeekEnd = (SELECT MAX(PostedDt)
+                        FROM dbo.fn_CB_CS_Claims(@PayerNames, @PanelNames, @DosFrom, @DosTo,
+                                                 @FirstBillFrom, @FirstBillTo, @CheckDateFrom, @CheckDateTo)
+                        WHERE InsPay > 0 AND PostedDt IS NOT NULL);
+
+    DECLARE @LastStart  DATE = DATEADD(DAY, -((DATEDIFF(DAY, @Wednesday, @WeekEnd) % 7 + 7) % 7), @WeekEnd);
     DECLARE @FirstStart DATE = DATEADD(DAY, -21, @LastStart);
 
     WITH wk AS (
@@ -462,7 +484,8 @@ END
 GO
 
 /* =============================================================================
-   5. No Response Vs Aging (ClaimStatus = No Response; three payers excluded; AgingDOS)
+   5. No Response Vs Aging (ClaimStatus = No Response; Billed / Billed - Self Pay
+      or FirstBilledDate is a date; AgingDOS)
    ============================================================================= */
 CREATE OR ALTER PROCEDURE dbo.usp_CB_CS_InsuranceVsAging_Compute
     @PayerNames NVARCHAR(MAX) = NULL, @PanelNames NVARCHAR(MAX) = NULL,
@@ -481,7 +504,7 @@ BEGIN
         FROM dbo.fn_CB_CS_Claims(@PayerNames, @PanelNames, @DosFrom, @DosTo,
                                  @FirstBillFrom, @FirstBillTo, @CheckDateFrom, @CheckDateTo)
         WHERE ClaimStatus = N'No Response'
-          AND IsExcludedPayer = 0
+          AND IsProductionBilled = 1
         GROUP BY PayerName, ISNULL(AgingDOS, N'(blank)')
     ),
     payer AS (
@@ -542,9 +565,9 @@ END
 GO
 
 /* =============================================================================
-   7. Panel Vs Payment (ChargeEnteredDate month)
-      Billed: BilledStatus = Billed, three payers excluded -> claim count, Sum(ChargeAmount)
-      Paid:   InsurancePayment > 0                       -> claim count, Sum(InsurancePayment)
+   7. Panel Vs Payment
+      InsurancePayment > 0 and PaymentPostedDate is a date
+      -> claim count, Sum(InsurancePayment); sorted by claim count
    ============================================================================= */
 CREATE OR ALTER PROCEDURE dbo.usp_CB_CS_PanelVsPayment_Compute
     @PayerNames NVARCHAR(MAX) = NULL, @PanelNames NVARCHAR(MAX) = NULL,
@@ -555,44 +578,19 @@ AS
 BEGIN
     SET NOCOUNT ON;
 
-    WITH base AS (
-        SELECT PanelName, ClaimKey, ChargeAmt, InsPay,
-               IsBilledClaim = CASE WHEN IsBilled = 1 AND IsExcludedPayer = 0 THEN 1 ELSE 0 END,
-               IsPaidClaim   = CASE WHEN InsPay > 0 THEN 1 ELSE 0 END,
-               BillYear      = YEAR(ChargeEnteredDt),
-               BillMonth     = MONTH(ChargeEnteredDt)
-        FROM dbo.fn_CB_CS_Claims(@PayerNames, @PanelNames, @DosFrom, @DosTo,
-                                 @FirstBillFrom, @FirstBillTo, @CheckDateFrom, @CheckDateTo)
-        WHERE ChargeEnteredDt IS NOT NULL
-    ),
-    agg AS (
-        SELECT PanelName, BillYear, BillMonth,
-               COUNT(DISTINCT CASE WHEN IsBilledClaim = 1 THEN ClaimKey END) AS BilledClaims,
-               SUM(CASE WHEN IsBilledClaim = 1 THEN ChargeAmt ELSE 0 END)    AS BilledCharges,
-               COUNT(DISTINCT CASE WHEN IsPaidClaim = 1 THEN ClaimKey END)   AS PaidClaims,
-               SUM(CASE WHEN IsPaidClaim = 1 THEN InsPay ELSE 0 END)         AS InsurancePayments
-        FROM base
-        WHERE IsBilledClaim = 1 OR IsPaidClaim = 1
-        GROUP BY PanelName, BillYear, BillMonth
-    ),
-    panel AS (
-        SELECT PanelName,
-               SUM(BilledClaims) AS PanelBilled,
-               SUM(PaidClaims)   AS PanelPaid
-        FROM agg
-        GROUP BY PanelName
-    )
-    SELECT a.PanelName,
-           a.BillYear,
-           a.BillMonth,
-           a.BilledClaims,
-           CAST(a.BilledCharges AS DECIMAL(18,2))     AS BilledCharges,
-           a.PaidClaims                               AS NoOfClaims,
-           CAST(a.InsurancePayments AS DECIMAL(18,2)) AS InsurancePayments,
-           CAST(ROW_NUMBER() OVER (ORDER BY p.PanelBilled DESC, p.PanelPaid DESC,
-                                            a.PanelName, a.BillYear, a.BillMonth) AS INT) AS SortOrder
-    FROM agg a
-    JOIN panel p ON p.PanelName = a.PanelName
+    SELECT PanelName,
+           CAST(0 AS INT) AS BillYear,
+           CAST(0 AS INT) AS BillMonth,
+           CAST(0 AS INT) AS BilledClaims,
+           CAST(0 AS DECIMAL(18,2)) AS BilledCharges,
+           COUNT(DISTINCT ClaimKey) AS NoOfClaims,
+           CAST(SUM(InsPay) AS DECIMAL(18,2)) AS InsurancePayments,
+           CAST(ROW_NUMBER() OVER (ORDER BY COUNT(DISTINCT ClaimKey) DESC, SUM(InsPay) DESC, PanelName) AS INT) AS SortOrder
+    FROM dbo.fn_CB_CS_Claims(@PayerNames, @PanelNames, @DosFrom, @DosTo,
+                             @FirstBillFrom, @FirstBillTo, @CheckDateFrom, @CheckDateTo)
+    WHERE InsPay > 0
+      AND PostedDt IS NOT NULL
+    GROUP BY PanelName
     ORDER BY SortOrder;
 END
 GO
@@ -636,9 +634,9 @@ END
 GO
 
 /* =============================================================================
-   9. CPT vs Payment (Line Level Data; line InsurancePayment > 0)
-      Sum(Units), Sum(InsurancePayment); sorted by units. Dashboard filters apply
-      through the line's claim.
+   9. CPT vs Payment (%) (Line Level Data; line InsurancePayment > 0)
+      Sum(Units), Average(PaymentPercent); sorted by units. Dashboard filters apply
+      through the line's claim. PaymentPercent is a ratio and is returned in points.
    ============================================================================= */
 CREATE OR ALTER PROCEDURE dbo.usp_CB_CS_CptVsPaymentPct_Compute
     @PayerNames NVARCHAR(MAX) = NULL, @PanelNames NVARCHAR(MAX) = NULL,
@@ -664,20 +662,32 @@ BEGIN
         SELECT CPTCode   = LTRIM(RTRIM(l.CPTCode)),
                Units     = ISNULL(TRY_CAST(l.Units            AS DECIMAL(18,2)), 0),
                InsPay    = ISNULL(TRY_CAST(l.InsurancePayment AS DECIMAL(18,2)), 0),
-               ChargeAmt = ISNULL(TRY_CAST(l.ChargeAmount     AS DECIMAL(18,2)), 0)
+               ChargeAmt = ISNULL(TRY_CAST(l.ChargeAmount     AS DECIMAL(18,2)), 0),
+               PaymentPct = TRY_CAST(l.PaymentPercent AS DECIMAL(18,6)) * 100
         FROM dbo.LineLevelData l
         WHERE NULLIF(LTRIM(RTRIM(l.CPTCode)), N'') IS NOT NULL
           AND (@HasFilter = 0
                OR EXISTS (SELECT 1 FROM #k k WHERE k.ClaimKey = LEFT(LTRIM(RTRIM(l.ClaimID)), 450)))
+    ),
+    paid AS (
+        SELECT CPTCode, Units, InsPay, ChargeAmt, PaymentPct
+        FROM l
+        WHERE InsPay > 0
+    ),
+    tot AS (
+        SELECT TotalPaymentPct = CAST(ROUND(ISNULL(AVG(PaymentPct), 0), 2) AS DECIMAL(9,2))
+        FROM paid
     )
-    SELECT CAST(CPTCode AS NVARCHAR(500))                  AS CPTCode,
-           CAST(SUM(Units) AS DECIMAL(18,2))               AS SumUnits,
-           CAST(SUM(InsPay) AS DECIMAL(18,2))              AS PaidInsurancePayment,
-           CAST(SUM(ChargeAmt) AS DECIMAL(18,2))           AS PaidChargeAmount,
-           CAST(ROW_NUMBER() OVER (ORDER BY SUM(Units) DESC, SUM(InsPay) DESC, CPTCode) AS INT) AS SortOrder
-    FROM l
-    WHERE InsPay > 0
-    GROUP BY CPTCode
+    SELECT CAST(p.CPTCode AS NVARCHAR(500))                AS CPTCode,
+           CAST(SUM(p.Units) AS DECIMAL(18,2))             AS SumUnits,
+           CAST(SUM(p.InsPay) AS DECIMAL(18,2))            AS PaidInsurancePayment,
+           CAST(SUM(p.ChargeAmt) AS DECIMAL(18,2))         AS PaidChargeAmount,
+           CAST(ROUND(ISNULL(AVG(p.PaymentPct), 0), 2) AS DECIMAL(9,2)) AS PaymentPct,
+           MAX(t.TotalPaymentPct)                          AS TotalPaymentPct,
+           CAST(ROW_NUMBER() OVER (ORDER BY SUM(p.Units) DESC, SUM(p.InsPay) DESC, p.CPTCode) AS INT) AS SortOrder
+    FROM paid p
+    CROSS JOIN tot t
+    GROUP BY p.CPTCode
     ORDER BY SortOrder;
 END
 GO
@@ -901,7 +911,7 @@ BEGIN
                               @FirstBillFrom, @FirstBillTo, @CheckDateFrom, @CheckDateTo) = 0
        AND EXISTS (SELECT 1 FROM dbo.CB_CS2_CptVsPaymentPct)
     BEGIN
-        SELECT CPTCode, SumUnits, PaidInsurancePayment, PaidChargeAmount, SortOrder
+        SELECT CPTCode, SumUnits, PaidInsurancePayment, PaidChargeAmount, PaymentPct, TotalPaymentPct, SortOrder
         FROM dbo.CB_CS2_CptVsPaymentPct
         ORDER BY SortOrder;
         RETURN;
@@ -1025,7 +1035,7 @@ BEGIN
     SET NOCOUNT ON; SET XACT_ABORT ON;
     BEGIN TRAN;
     DELETE FROM dbo.CB_CS2_CptVsPaymentPct;
-    INSERT INTO dbo.CB_CS2_CptVsPaymentPct (CPTCode, SumUnits, PaidInsurancePayment, PaidChargeAmount, SortOrder)
+    INSERT INTO dbo.CB_CS2_CptVsPaymentPct (CPTCode, SumUnits, PaidInsurancePayment, PaidChargeAmount, PaymentPct, TotalPaymentPct, SortOrder)
     EXEC dbo.usp_CB_CS_CptVsPaymentPct_Compute;
     COMMIT;
 END
