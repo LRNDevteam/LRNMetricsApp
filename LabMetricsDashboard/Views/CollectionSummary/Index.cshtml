@@ -1241,7 +1241,7 @@ tr.cs-ag-open .cs-ag-chevron { transform: rotate(90deg); }
             <button class="nav-link" id="avgpay-tab" data-bs-toggle="pill"
                     data-bs-target="#avgpay-pane" type="button" role="tab"
                     aria-controls="avgpay-pane" aria-selected="false">
-                <i class="bi bi-cash-coin"></i> @(Model.IsVariantXLab ? "Panel Averages - by DOS" : Model.UsesPanelAveragesTitles ? "Panel Averages - by Check Date" : Model.ShowAvgPaymentsByDateBasis ? "Avg Payments - Check Date" : "Avg Payments")
+                <i class="bi bi-cash-coin"></i> @(Model.IsVariantXLab ? "Panel Averages - by DOS" : Model.IsCoreBioLab ? "Panel Averages - by Posted Date" : Model.UsesPanelAveragesTitles ? "Panel Averages - by Check Date" : Model.ShowAvgPaymentsByDateBasis ? "Avg Payments - Check Date" : "Avg Payments")
             </button>
         </li>
         @if (Model.ShowAvgPaymentsLast3Months)

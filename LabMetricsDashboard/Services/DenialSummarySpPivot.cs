@@ -110,8 +110,8 @@ public static class DenialSummarySpPivot
         model.Weekly.TopPayerRankBasis = LabCollectionPrefix.DenialSummaryRankBasis(model.CurrentLab, weekly: true);
         if (LabCollectionPrefix.IsCoreBio(model.CurrentLab))
         {
-            model.Monthly.HeaderTitle = model.Monthly.HeaderTitle.Replace("Denial Posted Date", "Check Date");
-            model.Weekly.HeaderTitle = model.Weekly.HeaderTitle.Replace("Denial Posted Date", "Check Date (Wednesday - Tuesday)");
+            model.Monthly.HeaderTitle = model.Monthly.HeaderTitle.Replace("Denial Posted Date", "Denial Date");
+            model.Weekly.HeaderTitle = model.Weekly.HeaderTitle.Replace("Denial Posted Date", "Denial Date (Wednesday - Tuesday)");
         }
         else if (LabCollectionPrefix.IsTexasDiagnostic(model.CurrentLab))
         {

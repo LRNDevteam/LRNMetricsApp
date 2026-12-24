@@ -596,18 +596,24 @@ public sealed record PanelAveragesMetrics(
     public decimal? SpAvgDays30 { get; init; }
     public decimal? SpAvgDays60 { get; init; }
 
+    /// <summary>CoreBio Panel Averages: every average divides by all claims in the base window.</summary>
+    public bool AverageOverAllClaims { get; init; }
+
     /// <summary>Average billed amount per claim.</summary>
     public decimal AvgBilled => SpAvgBilled ?? (ClaimCount == 0 ? 0m : Math.Round(TotalCharges / ClaimCount, 2));
     /// <summary>Average carrier payment per claim.</summary>
     public decimal AvgCarrierPayment => ClaimCount == 0 ? 0m : Math.Round(CarrierPayment / ClaimCount, 2);
     /// <summary>Average fully-paid amount per fully-paid claim.</summary>
-    public decimal AvgFullyPaid => SpAvgFullyPaid ?? (FullyPaidCount == 0 ? 0m : Math.Round(FullyPaidAmount / FullyPaidCount, 2));
+    public decimal AvgFullyPaid => SpAvgFullyPaid ?? Average(FullyPaidAmount, AverageOverAllClaims ? ClaimCount : FullyPaidCount);
     /// <summary>Average adjudicated amount per adjudicated claim.</summary>
-    public decimal AvgAdjudicated => SpAvgAdjudicated ?? (AdjudicatedCount == 0 ? 0m : Math.Round(AdjudicatedAmount / AdjudicatedCount, 2));
+    public decimal AvgAdjudicated => SpAvgAdjudicated ?? Average(AdjudicatedAmount, AverageOverAllClaims ? ClaimCount : AdjudicatedCount);
     /// <summary>Average 30-day amount per 30-day claim.</summary>
-    public decimal AvgDays30 => SpAvgDays30 ?? (Days30Count == 0 ? 0m : Math.Round(Days30Amount / Days30Count, 2));
+    public decimal AvgDays30 => SpAvgDays30 ?? Average(Days30Amount, AverageOverAllClaims ? ClaimCount : Days30Count);
     /// <summary>Average 60-day amount per 60-day claim.</summary>
-    public decimal AvgDays60 => SpAvgDays60 ?? (Days60Count == 0 ? 0m : Math.Round(Days60Amount / Days60Count, 2));
+    public decimal AvgDays60 => SpAvgDays60 ?? Average(Days60Amount, AverageOverAllClaims ? ClaimCount : Days60Count);
+
+    private static decimal Average(decimal amount, int count) =>
+        count == 0 ? 0m : Math.Round(amount / count, 2);
 }
 
 /// <summary>One panel row in the Panel Averages tab with payer drill-down.</summary>

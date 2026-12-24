@@ -51,8 +51,17 @@
     </div>
     <div class="text-muted mb-3" style="font-size:.85rem;">
         Calculated from <strong>@Model.CurrentLab</strong>&rsquo;s claim-level data &mdash; denied claims with
-        @(ViewData["DenialBalanceColumn"] as string is { Length: > 0 } bc ? bc : "an insurance balance") still outstanding, grouped on @(ViewData["DenialDateColumn"] as string is { Length: > 0 } dc ? dc : "Denial Date"). Denial codes roll up to their
-        common code, so CO45, PI45 and PR45 all count as 45.
+        @if (LabMetricsDashboard.Services.LabCollectionPrefix.IsCoreBio(Model.CurrentLab))
+        {
+            @:DenialCode not blank and InsuranceBalance &gt;= 1, grouped on Denial Date. Monthly and Weekly drill down to DenialCodeNormalized.
+        }
+        else
+        {
+            var balanceLabel = ViewData["DenialBalanceColumn"] as string is { Length: > 0 } bc ? bc : "an insurance balance";
+            var dateLabel = ViewData["DenialDateColumn"] as string is { Length: > 0 } dc ? dc : "Denial Date";
+            @balanceLabel @:still outstanding, grouped on @dateLabel. Denial codes roll up to their
+            @:common code, so CO45, PI45 and PR45 all count as 45.
+        }
     </div>
 
     @* Week range and RunId, in the same shape Production Report uses, so the page states the window

@@ -22,9 +22,11 @@
      E4    System Test              E5 Yet to be validated E6 CIP/Pending
 
    PMS Breakdown (ClaimLevelData)
-     F   No. of Billed Claims                 BilledStatus = Billed
+     Billed   = BilledStatus IN (Billed, Billed - Self Pay)
+     Unbilled = BilledStatus IN (Unbilled, Unbilled - Self Pay)
+     F   No. of Billed Claims                 Billed
      F1    Claim Submitted in Collaborate MD  same as F
-     G   No. of Unbilled Claims               BilledStatus = Unbilled
+     G   No. of Unbilled Claims               Unbilled
      H   Billed Mismatches                    F minus LIS C
      I   Fully Paid                           Billed AND ClaimStatus = Fully Paid
      J   Fully Patient Responsibility         Billed AND Patient Responsibility
@@ -32,28 +34,29 @@
      L   Partially Adjusted                   Billed AND Partially Adjusted
      M   Partially Paid                       Billed AND Partially Paid
      N   Patient Paid                         Billed AND Patient Payment
-     O   Insurance Balance Claims             ClaimStatus IN (Denied, Fully Denied, No Response, Partially Denied)
-     O1    Fully Denied (Denied, Fully Denied) / O2 Partially Denied / O3 No Response
+     O   Insurance Balance Claims             Billed AND ClaimStatus IN (Denied, Fully Denied, No Response, Partially Denied)
+     O1    Fully Denied (Denied, Fully Denied) / O2 Partially Denied / O3 No Response, all Billed
 
-   Cash Breakdown (BilledStatus = Billed unless noted)
+   Cash Breakdown (Billed unless noted)
      P   Total Billed ($)                     SUM(ChargeAmount)
      P1    Claim Submitted in Collaborate MD  same as P
-     Q   Total Unbilled ($)                   SUM(ChargeAmount) BilledStatus = Unbilled
+     Q   Total Unbilled ($)                   SUM(ChargeAmount) Unbilled
      R   Insurance Payment ($)                SUM(InsurancePayment) AND Fully Paid
      S   Patient Responsibility ($)           SUM(PatientBalance)
-     T   Adjustments / Write Off ($)          P - R - U - V - W - S
-     U   Partially Paid ($)                   SUM(InsurancePayment) AND Partially Paid
+     T   Adjustments / Write Off ($)          P - R - S - U - V - W
+     U   Partially Paid ($)                   SUM(InsurancePayment) AND ClaimStatus <> Fully Paid
      V   Patient Paid ($)                     SUM(PatientPayment)
-     W   Insurance Balance ($)                SUM(InsuranceBalance) Billed / Billed - Self Pay
+     W   Insurance Balance ($)                SUM(InsuranceBalance)
                                               (TotalInsuranceBalance is empty on this file)
      W1    Denials                            W AND ClaimStatus IN (Denied, Fully Denied)
      W2    Partially Denied                   W AND ClaimStatus NOT IN (Denied, Fully Denied, No Response)
      W3    No Response from Payor             W AND ClaimStatus = No Response
 
    Average Payment Per Claim
-     X   Total Pay / Billed Claims            (R + V) / F
+     X   Total Pay / Billed Claims            (R + U) / F
      Y   Total Pay / Paid Claims              (R + U) / (I + M)
-     Z   Total Pay / Adjudicated Claims       (R + U) / (I + M + J + K + L + N + O1 + O2)
+     Z   Total Pay / Adjudicated Claims       (R + U) / (I + M + J + K + L + N + O1 + O3)
+                                               Client sheet formula includes No Response and excludes Partially Denied.
    ============================================================================= */
 SET NOCOUNT ON;
 GO
@@ -288,24 +291,24 @@ BEGIN
     SELECT
         ISNULL(ESYear, 0) AS Y,
         CASE WHEN GROUPING(ESMonth) = 1 THEN 0 ELSE ESMonth END AS M,
-        ISNULL(SUM(CASE WHEN BillStatus = N'BILLED' THEN ClaimCnt END), 0) AS P_F,
-        ISNULL(SUM(CASE WHEN BillStatus = N'UNBILLED' THEN ClaimCnt END), 0) AS P_G,
-        ISNULL(SUM(CASE WHEN BillStatus = N'BILLED' AND ClaimStatus = N'FULLY PAID' THEN ClaimCnt END), 0) AS P_I,
-        ISNULL(SUM(CASE WHEN BillStatus = N'BILLED' AND ClaimStatus = N'PATIENT RESPONSIBILITY' THEN ClaimCnt END), 0) AS P_J,
-        ISNULL(SUM(CASE WHEN BillStatus = N'BILLED' AND ClaimStatus = N'FULLY ADJUSTED' THEN ClaimCnt END), 0) AS P_K,
-        ISNULL(SUM(CASE WHEN BillStatus = N'BILLED' AND ClaimStatus = N'PARTIALLY ADJUSTED' THEN ClaimCnt END), 0) AS P_L,
-        ISNULL(SUM(CASE WHEN BillStatus = N'BILLED' AND ClaimStatus = N'PARTIALLY PAID' THEN ClaimCnt END), 0) AS P_M,
-        ISNULL(SUM(CASE WHEN BillStatus = N'BILLED' AND ClaimStatus = N'PATIENT PAYMENT' THEN ClaimCnt END), 0) AS P_N,
-        ISNULL(SUM(CASE WHEN ClaimStatus IN (N'DENIED', N'FULLY DENIED', N'NO RESPONSE', N'PARTIALLY DENIED') THEN ClaimCnt END), 0) AS P_O,
-        ISNULL(SUM(CASE WHEN ClaimStatus IN (N'DENIED', N'FULLY DENIED') THEN ClaimCnt END), 0) AS P_O1,
-        ISNULL(SUM(CASE WHEN ClaimStatus = N'PARTIALLY DENIED' THEN ClaimCnt END), 0) AS P_O2,
-        ISNULL(SUM(CASE WHEN ClaimStatus = N'NO RESPONSE' THEN ClaimCnt END), 0) AS P_O3,
-        ISNULL(SUM(CASE WHEN BillStatus = N'BILLED' THEN ChargeAmount END), 0) AS C_P,
-        ISNULL(SUM(CASE WHEN BillStatus = N'UNBILLED' THEN ChargeAmount END), 0) AS C_Q,
-        ISNULL(SUM(CASE WHEN BillStatus = N'BILLED' AND ClaimStatus = N'FULLY PAID' THEN InsurancePayment END), 0) AS C_R,
-        ISNULL(SUM(CASE WHEN BillStatus = N'BILLED' THEN PatientBalance END), 0) AS C_S,
-        ISNULL(SUM(CASE WHEN BillStatus = N'BILLED' AND ClaimStatus = N'PARTIALLY PAID' THEN InsurancePayment END), 0) AS C_U,
-        ISNULL(SUM(CASE WHEN BillStatus = N'BILLED' THEN PatientPayment END), 0) AS C_V,
+        ISNULL(SUM(CASE WHEN BillStatus IN (N'BILLED', N'BILLED - SELF PAY') THEN ClaimCnt END), 0) AS P_F,
+        ISNULL(SUM(CASE WHEN BillStatus IN (N'UNBILLED', N'UNBILLED - SELF PAY') THEN ClaimCnt END), 0) AS P_G,
+        ISNULL(SUM(CASE WHEN BillStatus IN (N'BILLED', N'BILLED - SELF PAY') AND ClaimStatus = N'FULLY PAID' THEN ClaimCnt END), 0) AS P_I,
+        ISNULL(SUM(CASE WHEN BillStatus IN (N'BILLED', N'BILLED - SELF PAY') AND ClaimStatus = N'PATIENT RESPONSIBILITY' THEN ClaimCnt END), 0) AS P_J,
+        ISNULL(SUM(CASE WHEN BillStatus IN (N'BILLED', N'BILLED - SELF PAY') AND ClaimStatus = N'FULLY ADJUSTED' THEN ClaimCnt END), 0) AS P_K,
+        ISNULL(SUM(CASE WHEN BillStatus IN (N'BILLED', N'BILLED - SELF PAY') AND ClaimStatus = N'PARTIALLY ADJUSTED' THEN ClaimCnt END), 0) AS P_L,
+        ISNULL(SUM(CASE WHEN BillStatus IN (N'BILLED', N'BILLED - SELF PAY') AND ClaimStatus = N'PARTIALLY PAID' THEN ClaimCnt END), 0) AS P_M,
+        ISNULL(SUM(CASE WHEN BillStatus IN (N'BILLED', N'BILLED - SELF PAY') AND ClaimStatus = N'PATIENT PAYMENT' THEN ClaimCnt END), 0) AS P_N,
+        ISNULL(SUM(CASE WHEN BillStatus IN (N'BILLED', N'BILLED - SELF PAY') AND ClaimStatus IN (N'DENIED', N'FULLY DENIED', N'NO RESPONSE', N'PARTIALLY DENIED') THEN ClaimCnt END), 0) AS P_O,
+        ISNULL(SUM(CASE WHEN BillStatus IN (N'BILLED', N'BILLED - SELF PAY') AND ClaimStatus IN (N'DENIED', N'FULLY DENIED') THEN ClaimCnt END), 0) AS P_O1,
+        ISNULL(SUM(CASE WHEN BillStatus IN (N'BILLED', N'BILLED - SELF PAY') AND ClaimStatus = N'PARTIALLY DENIED' THEN ClaimCnt END), 0) AS P_O2,
+        ISNULL(SUM(CASE WHEN BillStatus IN (N'BILLED', N'BILLED - SELF PAY') AND ClaimStatus = N'NO RESPONSE' THEN ClaimCnt END), 0) AS P_O3,
+        ISNULL(SUM(CASE WHEN BillStatus IN (N'BILLED', N'BILLED - SELF PAY') THEN ChargeAmount END), 0) AS C_P,
+        ISNULL(SUM(CASE WHEN BillStatus IN (N'UNBILLED', N'UNBILLED - SELF PAY') THEN ChargeAmount END), 0) AS C_Q,
+        ISNULL(SUM(CASE WHEN BillStatus IN (N'BILLED', N'BILLED - SELF PAY') AND ClaimStatus = N'FULLY PAID' THEN InsurancePayment END), 0) AS C_R,
+        ISNULL(SUM(CASE WHEN BillStatus IN (N'BILLED', N'BILLED - SELF PAY') THEN PatientBalance END), 0) AS C_S,
+        ISNULL(SUM(CASE WHEN BillStatus IN (N'BILLED', N'BILLED - SELF PAY') AND ClaimStatus <> N'FULLY PAID' THEN InsurancePayment END), 0) AS C_U,
+        ISNULL(SUM(CASE WHEN BillStatus IN (N'BILLED', N'BILLED - SELF PAY') THEN PatientPayment END), 0) AS C_V,
         ISNULL(SUM(CASE WHEN BillStatus IN (N'BILLED', N'BILLED - SELF PAY') THEN InsuranceBalance END), 0) AS C_W,
         ISNULL(SUM(CASE WHEN BillStatus IN (N'BILLED', N'BILLED - SELF PAY') AND ClaimStatus IN (N'DENIED', N'FULLY DENIED')
                          THEN InsuranceBalance END), 0) AS C_W1,
@@ -341,10 +344,10 @@ BEGIN
     FROM #Per p
     CROSS APPLY (
         SELECT
-            CAST(p.C_R + p.C_V AS DECIMAL(38,6)) AS PayBilled,
+            CAST(p.C_R + p.C_U AS DECIMAL(38,6)) AS PayBilled,
             CAST(p.C_R + p.C_U AS DECIMAL(38,6)) AS PayPaid,
             CAST(p.P_I + p.P_M AS DECIMAL(38,6)) AS PaidClaims,
-            CAST(p.P_I + p.P_M + p.P_J + p.P_K + p.P_L + p.P_N + p.P_O1 + p.P_O2 AS DECIMAL(38,6)) AS AdjudicatedClaims
+            CAST(p.P_I + p.P_M + p.P_J + p.P_K + p.P_L + p.P_N + p.P_O1 + p.P_O3 AS DECIMAL(38,6)) AS AdjudicatedClaims
     ) d
     CROSS APPLY (VALUES
         ('LIS', 'A',  N'Total Samples',                  10,  CAST(p.L_A AS DECIMAL(38,6)), p.L_A),

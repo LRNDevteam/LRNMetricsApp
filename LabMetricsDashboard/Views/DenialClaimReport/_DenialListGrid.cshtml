@@ -61,7 +61,7 @@ else
     </div>
 }
 <div class="dcr-pr-note">
-    <strong>Source:</strong> Claim Level &nbsp;|&nbsp; <strong>Filter:</strong> Total Insurance Balance &gt; 0 and Denial Code is not blank
+    <strong>Source:</strong> Claim Level &nbsp;|&nbsp; <strong>Filter:</strong> @(LabMetricsDashboard.Services.LabCollectionPrefix.IsCoreBio(ViewData["SelectedLab"] as string) ? "InsuranceBalance >= 1 and DenialCode is not blank" : "Total Insurance Balance > 0 and Denial Code is not blank")
     &nbsp;|&nbsp; <strong>Rows:</strong> Denial Code
     &nbsp;|&nbsp; <strong>Drill down:</strong> Insurance by Total Insurance Balance
     &nbsp;|&nbsp; <strong>Sorted by:</strong> Total Insurance Balance DESC

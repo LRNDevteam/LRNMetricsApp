@@ -64,8 +64,8 @@ public static partial class CollectionSummaryExcelExportBuilder
                 sheetName: vm.IsNorthWestLab || vm.IsAugustusLab || vm.UsesCoreBioCollectionLayout ? PanelAveragesDosSheetName : AvgPaymentsDosSheetName,
                 basisLabel: "Date of Service");
             BuildAvgPaymentsSheet(wb, vm.AvgPayments, lastMonths: 6,
-                sheetName: vm.IsNorthWestLab || vm.IsAugustusLab || vm.UsesCoreBioCollectionLayout ? PanelAveragesCheckDateSheetName : AvgPaymentsCheckDateSheetName,
-                basisLabel: "Check Date");
+                sheetName: vm.IsCoreBioLab ? PanelAveragesPostedDateSheetName : vm.IsNorthWestLab || vm.IsAugustusLab || vm.UsesCoreBioCollectionLayout ? PanelAveragesCheckDateSheetName : AvgPaymentsCheckDateSheetName,
+                basisLabel: vm.IsCoreBioLab ? "Posted Date" : "Check Date");
         }
         else
         {
@@ -125,8 +125,8 @@ public static partial class CollectionSummaryExcelExportBuilder
                 sheetName: vm.IsNorthWestLab || vm.IsAugustusLab || vm.UsesCoreBioCollectionLayout ? PanelAveragesDosSheetName : AvgPaymentsDosSheetName,
                 basisLabel: "Date of Service");
             BuildAvgPaymentsSheet(wb, vm.AvgPayments, lastMonths: 6,
-                sheetName: vm.IsNorthWestLab || vm.IsAugustusLab || vm.UsesCoreBioCollectionLayout ? PanelAveragesCheckDateSheetName : AvgPaymentsCheckDateSheetName,
-                basisLabel: "Check Date");
+                sheetName: vm.IsCoreBioLab ? PanelAveragesPostedDateSheetName : vm.IsNorthWestLab || vm.IsAugustusLab || vm.UsesCoreBioCollectionLayout ? PanelAveragesCheckDateSheetName : AvgPaymentsCheckDateSheetName,
+                basisLabel: vm.IsCoreBioLab ? "Posted Date" : "Check Date");
         }
         else
         {
@@ -1213,10 +1213,10 @@ public static partial class CollectionSummaryExcelExportBuilder
         ws.SheetView.FreezeRows(3);
     }
 
-    /// <summary>CoreBio: CPT Code | Sum of Units | Average Payment %, in SP order (units DESC).</summary>
+    /// <summary>CoreBio: CPT Code | Units (Sum of Units) | Sum of InsurancePayment | PaymentPercent (Average of PaymentPercent), in SP order (units DESC).</summary>
     private static void WriteCptUnitsAndAveragePct(IXLWorksheet ws, List<CptPaymentPctRow> rows, string labName)
     {
-        string[] headers = ["CPT Code", "Sum of Units", "Average Payment %"];
+        string[] headers = ["CPT Code", "Units", "Sum of InsurancePayment", "PaymentPercent"];
         int row = 1;
         ExcelTheme.Collection.WriteTitleBar(ws, row, headers.Length, $"CPT vs Payment (%) \u2014 {labName}");
         row++;
@@ -1227,14 +1227,16 @@ public static partial class CollectionSummaryExcelExportBuilder
         {
             WriteCell(ws, row, 1, r.CptCode, XLColor.White, isText: true);
             WriteCell(ws, row, 2, r.SumServiceUnits, XLColor.White);
-            WriteCell(ws, row, 3, r.SnapshotPaymentPct ?? 0m, XLColor.White, isPct: true);
+            WriteCell(ws, row, 3, r.PaidInsurancePayment, XLColor.White, isCurrency: true);
+            WriteCell(ws, row, 4, r.SnapshotPaymentPct ?? 0m, XLColor.White, isPct: true);
             row++;
         }
 
         var grandPct = rows.Count == 0 ? 0m : rows[0].TotalPaymentPctFromSp ?? 0m;
         WriteCell(ws, row, 1, "Grand Total", ColTotal, isText: true, bold: true);
         WriteCell(ws, row, 2, rows.Sum(r => r.SumServiceUnits), ColTotal, bold: true);
-        WriteCell(ws, row, 3, grandPct, ColTotal, isPct: true, bold: true);
+        WriteCell(ws, row, 3, rows.Sum(r => r.PaidInsurancePayment), ColTotal, isCurrency: true, bold: true);
+        WriteCell(ws, row, 4, grandPct, ColTotal, isPct: true, bold: true);
 
         AutoFitColumns(ws);
         ws.SheetView.FreezeRows(2);
@@ -1477,6 +1479,7 @@ public static partial class CollectionSummaryExcelExportBuilder
     internal const string AvgPaymentsCheckDateSheetName = "Avg Payments - Check Date";
     internal const string PanelAveragesDosSheetName       = "Panel Averages - by DOS";
     internal const string PanelAveragesCheckDateSheetName = "Panel Averages - by Check Date";
+    internal const string PanelAveragesPostedDateSheetName = "Panel Averages - by Posted Date";
 
     private static void BuildAvgPaymentsSheet(
         XLWorkbook wb, PanelAveragesResult result, int lastMonths = 6,
@@ -1584,7 +1587,10 @@ public static partial class CollectionSummaryExcelExportBuilder
                     acc.Days30Count + p.Metrics.Days30Count,
                     acc.Days30Amount + p.Metrics.Days30Amount,
                     acc.Days60Count + p.Metrics.Days60Count,
-                    acc.Days60Amount + p.Metrics.Days60Amount));
+                    acc.Days60Amount + p.Metrics.Days60Amount)
+                {
+                    AverageOverAllClaims = acc.AverageOverAllClaims || p.Metrics.AverageOverAllClaims
+                });
             WriteAvgPayMetricsRow(ws, row, "Total", total, totalBg, bold: true);
             row++;
         }

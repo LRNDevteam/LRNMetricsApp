@@ -29,10 +29,11 @@
      7  Panel Vs Payment       InsurancePayment > 0 and PaymentPostedDate is a date;
                                Panelname; claim count + Sum(InsurancePayment)
      8  Insurance vs Payment   InsurancePayment > 0; claim count + Sum(InsurancePayment)
-     9  CPT vs Payment (%)     Line Level Data; line InsurancePayment > 0; Sum(Units) and
-                               Average(PaymentPercent); sorted by units
-    10  Panel Averages         by DOS / by Check Date: BilledStatus Billed; 6 months ending at the
-                               billed week-range end date
+     9  CPT vs Payment (%)     Line Level Data; line InsurancePayment > 0; Sum(Units),
+                               Sum(InsurancePayment) and Average(PaymentPercent); sorted by units
+    10  Panel Averages         by Posted Date: PaymentPostedDate in the latest 6 months ending at
+                               the week-range end date. by DOS: BilledStatus Billed or Billed - Self Pay
+                               and DateofService in that window. Averages divide by all claims in the base.
 
    The dashboard Check Date filter applies to PaymentPostedDate.
    ============================================================================= */
@@ -112,7 +113,12 @@ RETURN
         ChargeAmt       = ISNULL(TRY_CAST(c.ChargeAmount     AS DECIMAL(18,2)), 0),
         PaymentPct      = TRY_CAST(c.PaymentPercent AS DECIMAL(18,6)) * 100,
         InsBalance      = ISNULL(TRY_CAST(c.InsuranceBalance AS DECIMAL(18,2)), 0),
-        AgingDOS        = NULLIF(LTRIM(RTRIM(c.AgingDOS)), N'')
+        AgingDOS        = NULLIF(LTRIM(RTRIM(c.AgingDOS)), N''),
+        IsBilledOrSelfPay = CAST(CASE WHEN n.BillStatusNorm IN (N'BILLED', N'BILLED SELF PAY') THEN 1 ELSE 0 END AS BIT),
+        FullyPaidAmt    = ISNULL(TRY_CAST(c.FullyPaidAmount AS DECIMAL(18,2)), 0),
+        AdjudicatedAmt  = ISNULL(TRY_CAST(c.AdjudicatedAmount AS DECIMAL(18,2)), 0),
+        Bucket30Amt     = ISNULL(TRY_CAST(c.Bucket30Amount AS DECIMAL(18,2)), 0),
+        Bucket60Amt     = ISNULL(TRY_CAST(c.Bucket60Amount AS DECIMAL(18,2)), 0)
     FROM dbo.ClaimLevelData c
     CROSS APPLY (SELECT
         PayerName       = ISNULL(NULLIF(LTRIM(RTRIM(c.PayerName_Raw)), N''), N'Unknown'),
@@ -416,11 +422,17 @@ END
 GO
 
 /* =============================================================================
-   Panel Averages - by DOS / by Check Date (Average Payments tabs)
-   BilledStatus = Billed. @LastMonths months of DateofService or CheckDate ending at
-   the billed week-range end date (latest LineClaimFileLogs.WeekFolder); latest date
-   in that column when there is no week folder. Returns every payer; the page shows
-   panel totals plus the top 3 payers.
+   Panel Averages - by DOS / by Posted Date
+   @LastMonths months ending at the week-range end date (latest LineClaimFileLogs.WeekFolder);
+   latest date in that column when there is no week folder.
+     Posted Date (@DateBasis = CheckDate): PaymentPostedDate in the window.
+     DOS: BilledStatus Billed or Billed - Self Pay and DateofService in the window.
+   Fully Paid: ClaimStatus = Fully Paid, Sum(FullyPaidAmount)
+   Adjudicated: Adjudicated = Adjudicated, Sum(AdjudicatedAmount)
+   30 Days: Bucket30 = 30 Bucket, Sum(Bucket30Amount)
+   60 Days: Bucket60 = 60 Bucket, Sum(Bucket60Amount)
+   Averages = section amount / all claims in the base window.
+   Returns every payer; the page shows panel totals plus the top 3 payers by claim count.
    ============================================================================= */
 CREATE OR ALTER PROCEDURE dbo.usp_GetCB_CS_AvgPayments_ClientLogic
     @PayerNames      NVARCHAR(MAX) = NULL,
@@ -452,11 +464,13 @@ BEGIN
             REPLACE(LTRIM(RTRIM(RIGHT(@WeekFolder, CHARINDEX('-', REVERSE(@WeekFolder)) - 1))), '.', '/'), 101);
 
     SELECT PanelName, PayerName, ClaimKey, ChargeAmt, InsPay, ClaimStatus, Adjudicated, Bucket30, Bucket60,
-           BasisDt = CASE WHEN @UseCheckDate = 1 THEN CheckDt ELSE Dos END
+           FullyPaidAmt, AdjudicatedAmt, Bucket30Amt, Bucket60Amt,
+           BasisDt = CASE WHEN @UseCheckDate = 1 THEN PostedDt ELSE Dos END
     INTO #b
     FROM dbo.fn_CB_CS_Claims(@PayerNames, @PanelNames, @DosFrom, @DosTo,
                              @FirstBillFrom, @FirstBillTo, @CheckDateFrom, @CheckDateTo)
-    WHERE IsBilled = 1;
+    WHERE @UseCheckDate = 1
+       OR IsBilledOrSelfPay = 1;
 
     DECLARE @WindowTo DATE = ISNULL(@WeekEnd, (SELECT MAX(BasisDt) FROM #b));
     DECLARE @WindowFrom DATE = DATEADD(DAY, 1, DATEADD(MONTH, -@LastMonths, @WindowTo));
@@ -466,14 +480,14 @@ BEGIN
            CAST(COUNT(DISTINCT ClaimKey) AS INT)                                                        AS NoOfClaims,
            CAST(ISNULL(SUM(ChargeAmt), 0) AS DECIMAL(18,2))                                             AS TotalCharges,
            CAST(ISNULL(SUM(InsPay), 0) AS DECIMAL(18,2))                                                AS CarrierPayment,
-           CAST(COUNT(DISTINCT CASE WHEN ClaimStatus = N'Fully Paid' THEN ClaimKey END) AS INT)          AS FullyPaidCount,
-           CAST(ISNULL(SUM(CASE WHEN ClaimStatus = N'Fully Paid' THEN InsPay END), 0) AS DECIMAL(18,2)) AS FullyPaidAmount,
-           CAST(COUNT(DISTINCT CASE WHEN Adjudicated IN (N'Adjudicated', N'Adjucticated') THEN ClaimKey END) AS INT) AS AdjudicatedCount,
-           CAST(ISNULL(SUM(CASE WHEN Adjudicated IN (N'Adjudicated', N'Adjucticated') THEN InsPay END), 0) AS DECIMAL(18,2)) AS AdjudicatedAmount,
-           CAST(COUNT(DISTINCT CASE WHEN Bucket30 = N'30 Bucket' THEN ClaimKey END) AS INT)             AS Days30Count,
-           CAST(ISNULL(SUM(CASE WHEN Bucket30 = N'30 Bucket' THEN InsPay END), 0) AS DECIMAL(18,2))     AS Days30Amount,
-           CAST(COUNT(DISTINCT CASE WHEN Bucket60 = N'60 Bucket' THEN ClaimKey END) AS INT)             AS Days60Count,
-           CAST(ISNULL(SUM(CASE WHEN Bucket60 = N'60 Bucket' THEN InsPay END), 0) AS DECIMAL(18,2))     AS Days60Amount,
+           CAST(COUNT(DISTINCT CASE WHEN UPPER(ClaimStatus) = N'FULLY PAID' THEN ClaimKey END) AS INT)  AS FullyPaidCount,
+           CAST(ISNULL(SUM(CASE WHEN UPPER(ClaimStatus) = N'FULLY PAID' THEN FullyPaidAmt END), 0) AS DECIMAL(18,2)) AS FullyPaidAmount,
+           CAST(COUNT(DISTINCT CASE WHEN UPPER(Adjudicated) IN (N'ADJUDICATED', N'ADJUCTICATED') THEN ClaimKey END) AS INT) AS AdjudicatedCount,
+           CAST(ISNULL(SUM(CASE WHEN UPPER(Adjudicated) IN (N'ADJUDICATED', N'ADJUCTICATED') THEN AdjudicatedAmt END), 0) AS DECIMAL(18,2)) AS AdjudicatedAmount,
+           CAST(COUNT(DISTINCT CASE WHEN UPPER(Bucket30) IN (N'30 BUCKET', N'30BUCKET') THEN ClaimKey END) AS INT) AS Days30Count,
+           CAST(ISNULL(SUM(CASE WHEN UPPER(Bucket30) IN (N'30 BUCKET', N'30BUCKET') THEN Bucket30Amt END), 0) AS DECIMAL(18,2)) AS Days30Amount,
+           CAST(COUNT(DISTINCT CASE WHEN UPPER(Bucket60) IN (N'60 BUCKET', N'60BUCKET') THEN ClaimKey END) AS INT) AS Days60Count,
+           CAST(ISNULL(SUM(CASE WHEN UPPER(Bucket60) IN (N'60 BUCKET', N'60BUCKET') THEN Bucket60Amt END), 0) AS DECIMAL(18,2)) AS Days60Amount,
            @WindowFrom                                                                                  AS WindowFrom,
            @WindowTo                                                                                    AS WindowTo
     FROM #b
@@ -635,7 +649,7 @@ GO
 
 /* =============================================================================
    9. CPT vs Payment (%) (Line Level Data; line InsurancePayment > 0)
-      Sum(Units), Average(PaymentPercent); sorted by units. Dashboard filters apply
+      Sum(Units), Sum(InsurancePayment), Average(PaymentPercent); sorted by units. Dashboard filters apply
       through the line's claim. PaymentPercent is a ratio and is returned in points.
    ============================================================================= */
 CREATE OR ALTER PROCEDURE dbo.usp_CB_CS_CptVsPaymentPct_Compute

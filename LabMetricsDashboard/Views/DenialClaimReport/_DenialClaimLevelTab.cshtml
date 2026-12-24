@@ -14,7 +14,14 @@
             <div>
                 <div class="claims-title">Claim Level</div>
                 <div class="text-muted" style="font-size:.82rem;">
-                    Denied claims with an insurance balance still outstanding, for
+                    @if (LabMetricsDashboard.Services.LabCollectionPrefix.IsCoreBio(Model.CurrentLab))
+                    {
+                        @:Denied claims with DenialCode not blank and InsuranceBalance &gt;= 1, for
+                    }
+                    else
+                    {
+                        @:Denied claims with an insurance balance still outstanding, for
+                    }
                     <strong>@Model.CurrentLab</strong>.
                     @if (!Model.HasFilter)
                     {

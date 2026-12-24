@@ -8,7 +8,7 @@
     var windowBasis = dateBasis switch
     {
         AvgPaymentsDateBasis.DateOfService => "DateOfService",
-        AvgPaymentsDateBasis.CheckDate => "CheckDate",
+        AvgPaymentsDateBasis.CheckDate => Model.IsCoreBioLab ? "PaymentPostedDate" : "CheckDate",
         _ => LabMetricsDashboard.Services.LabCollectionPrefix.UsesDateOfServiceAvgPayments(Model.SelectedLab)
             ? "DateOfService"
             : "CheckDate (Deposit / Posted Date)",
@@ -207,7 +207,10 @@
                                 acc.Days30Count + p.Metrics.Days30Count,
                                 acc.Days30Amount + p.Metrics.Days30Amount,
                                 acc.Days60Count + p.Metrics.Days60Count,
-                                acc.Days60Amount + p.Metrics.Days60Amount));
+                                acc.Days60Amount + p.Metrics.Days60Amount)
+                            {
+                                AverageOverAllClaims = acc.AverageOverAllClaims || p.Metrics.AverageOverAllClaims
+                            });
                     }
                 </tbody>
                 <tfoot>
@@ -247,9 +250,13 @@
             {
                 <span><strong>Filter:</strong> BillingStatus = Billed &bull;</span>
             }
+            else if (Model.IsCoreBioLab && dateBasis == AvgPaymentsDateBasis.DateOfService)
+            {
+                <span><strong>Filter:</strong> BilledStatus = Billed or Billed - Self Pay &bull;</span>
+            }
             else if (Model.IsCoreBioLab)
             {
-                <span><strong>Filter:</strong> BilledStatus = Billed &bull;</span>
+                <span><strong>Filter:</strong> PaymentPostedDate in the latest @months months &bull;</span>
             }
             else if (Model.UsesPanelAveragesTitles)
             {
@@ -263,7 +270,12 @@
             {
                 <span><strong>Fully Paid / Adjudicated / 30 / 60 Days:</strong> ClaimStatus = Fully Paid / Adjudicated = Adjudicated / Bucket30 not blank (30+) / Bucket60 not blank (60+) &bull;</span>
             }
-            else if (Model.IsNorthWestLab || Model.IsAugustusLab || Model.IsCoreBioLab)
+            else if (Model.IsCoreBioLab)
+            {
+                <span><strong>Fully Paid / Adjudicated / 30 / 60 Days:</strong> ClaimStatus = Fully Paid, Sum(FullyPaidAmount) / Adjudicated = Adjudicated, Sum(AdjudicatedAmount) / Bucket30 = 30 Bucket, Sum(Bucket30Amount) / Bucket60 = 60 Bucket, Sum(Bucket60Amount) &bull;</span>
+                <span><strong>Averages:</strong> section amount / No. of Claims &bull;</span>
+            }
+            else if (Model.IsNorthWestLab || Model.IsAugustusLab)
             {
                 <span><strong>Fully Paid / Adjudicated / 30 / 60 Days:</strong> ClaimStatus = Fully Paid / Adjudicated = Adjudicated / Bucket30 = 30 Bucket / Bucket60 = 60 Bucket &bull;</span>
             }

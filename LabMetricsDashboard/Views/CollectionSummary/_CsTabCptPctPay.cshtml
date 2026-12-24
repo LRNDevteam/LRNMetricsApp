@@ -180,8 +180,9 @@
                             <thead>
                                 <tr>
                                     <th>CPT Code</th>
-                                    <th>Sum of Units</th>
-                                    <th>Average Payment %</th>
+                                    <th>Units</th>
+                                    <th>Sum of InsurancePayment</th>
+                                    <th>PaymentPercent</th>
                                 </tr>
                             </thead>
                             <tbody>
@@ -190,6 +191,7 @@
                                     <tr>
                                         <td style="text-align:left;font-weight:600">@row.CptCode</td>
                                         <td style="text-align:right">@row.SumServiceUnits.N0OrDash()</td>
+                                        <td style="text-align:right">@Acct2(row.PaidInsurancePayment)</td>
                                         <td style="text-align:right">@((row.SnapshotPaymentPct ?? 0m).ToString("0.00"))%</td>
                                     </tr>
                                 }
@@ -198,6 +200,7 @@
                                 <tr style="background:linear-gradient(135deg,#0a1628 0%,#0e3460 50%,#0d5c74 100%);color:#fff;font-weight:700">
                                     <td style="text-align:left;color:#fff">Grand Total</td>
                                     <td style="text-align:right;color:#fff">@cbRows.Sum(r => r.SumServiceUnits).N0OrDash()</td>
+                                    <td style="text-align:right;color:#fff">@Acct2(cbRows.Sum(r => r.PaidInsurancePayment))</td>
                                     <td style="text-align:right;color:#fff">@cbGrandPct.ToString("0.00")%</td>
                                 </tr>
                             </tfoot>
@@ -209,7 +212,7 @@
                     <strong>Source:</strong> Line Level Data &bull;
                     <strong>Filter:</strong> InsurancePayment &gt; 0 &bull;
                     <strong>Rows:</strong> CPT Code &bull;
-                    <strong>Values:</strong> Sum of Units, Average of PaymentPercent &bull;
+                    <strong>Values:</strong> Sum of Units, Sum of InsurancePayment, Average of PaymentPercent &bull;
                     <strong>Sorted by:</strong> Sum of Units DESC
                 </div>
             }

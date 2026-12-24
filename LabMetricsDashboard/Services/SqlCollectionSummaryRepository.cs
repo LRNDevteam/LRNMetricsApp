@@ -545,6 +545,7 @@ public sealed partial class SqlCollectionSummaryRepository : ICollectionSummaryR
             spParams.AddRange(extraParams);
         cmd.Parameters.AddRange(spParams.ToArray());
         await using var r = await cmd.ExecuteReaderAsync(ct);
+        var averageOverAllClaims = string.Equals(conn.Database, "CoreBio", StringComparison.OrdinalIgnoreCase);
         while (await r.ReadAsync(ct))
         {
             if (rawRows.Count == 0 && HasColumn(r, "WindowFrom"))
@@ -567,7 +568,10 @@ public sealed partial class SqlCollectionSummaryRepository : ICollectionSummaryR
                 Days30Count:       GetInt32OrDefault(r, "Days30Count"),
                 Days30Amount:      GetDecimalOrDefault(r, "Days30Amount"),
                 Days60Count:       GetInt32OrDefault(r, "Days60Count"),
-                Days60Amount:      GetDecimalOrDefault(r, "Days60Amount")));
+                Days60Amount:      GetDecimalOrDefault(r, "Days60Amount"))
+            {
+                AverageOverAllClaims = averageOverAllClaims
+            });
         }
         _logger.LogInformation("CollectionSummary[SP] {Sp}: rows={N}, {Ms}ms", spName, rawRows.Count, sw.ElapsedMilliseconds);
         // Panel totals = ALL payers; drill-down Top N (VariantX Last 3 Months = Top 2).
@@ -2770,6 +2774,7 @@ public sealed partial class SqlCollectionSummaryRepository : ICollectionSummaryR
     {
         public PanelAveragesSpAverages? SpAverages { get; init; }
         public bool IsGrandTotal { get; init; }
+        public bool AverageOverAllClaims { get; init; }
     }
 
     private sealed record PanelAveragesSpAverages(
@@ -2787,6 +2792,7 @@ public sealed partial class SqlCollectionSummaryRepository : ICollectionSummaryR
             SpAvgAdjudicated = r.SpAverages?.Adjudicated,
             SpAvgDays30      = r.SpAverages?.Days30,
             SpAvgDays60      = r.SpAverages?.Days60,
+            AverageOverAllClaims = r.AverageOverAllClaims,
         };
 
     private static PanelAveragesResult BuildPanelAveragesResult(
@@ -2810,8 +2816,10 @@ public sealed partial class SqlCollectionSummaryRepository : ICollectionSummaryR
         {
             int claims = 0, fp = 0, adj = 0, d30 = 0, d60 = 0;
             decimal charges = 0m, carrier = 0m, fpAmt = 0m, adjAmt = 0m, d30Amt = 0m, d60Amt = 0m;
+            var averageOverAllClaims = false;
             foreach (var r in rows)
             {
+                averageOverAllClaims |= r.AverageOverAllClaims;
                 claims += r.ClaimCount;
                 charges += r.TotalCharges;
                 carrier += r.CarrierPayment;
@@ -2824,7 +2832,10 @@ public sealed partial class SqlCollectionSummaryRepository : ICollectionSummaryR
                 d60 += r.Days60Count;
                 d60Amt += r.Days60Amount;
             }
-            return new PanelAveragesMetrics(claims, charges, carrier, fp, fpAmt, adj, adjAmt, d30, d30Amt, d60, d60Amt);
+            return new PanelAveragesMetrics(claims, charges, carrier, fp, fpAmt, adj, adjAmt, d30, d30Amt, d60, d60Amt)
+            {
+                AverageOverAllClaims = averageOverAllClaims
+            };
         }
 
         var panelGroups = rawRows

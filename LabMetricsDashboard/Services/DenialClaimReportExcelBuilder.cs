@@ -198,7 +198,9 @@ public static class DenialClaimReportExcelBuilder
         WriteSimpleList(ws, $"{lab} — Denial List",
             normalized
                 ? $"{DenialFilterCaption(true)} | DenialCodeNormalized, drill down to Insurance | Sorted by Claim Count DESC"
-                : $"{DenialFilterCaption(false)} | Denial Code, drill down to Insurance | Sorted by Total Insurance Balance DESC",
+                : LabCollectionPrefix.IsCoreBio(lab)
+                    ? "DenialCode not blank and InsuranceBalance >= 1 | Denial Code, drill down to Insurance | Sorted by Total Insurance Balance DESC"
+                    : $"{DenialFilterCaption(false)} | Denial Code, drill down to Insurance | Sorted by Total Insurance Balance DESC",
             "Denial Code / Insurance", data, total?.ClaimCount ?? 0, total?.TotalInsuranceBalance ?? 0m);
     }
 

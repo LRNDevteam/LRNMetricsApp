@@ -2,13 +2,11 @@
    CoreBio - Denial Summary: Top 10 insurances by No. of Claims
    Database : CoreBio        Run after 31_CoreBio_DenialSummary_ClaimLevelDenialCode.sql
 
-   Client logic change (2026-10-30), Monthly / Weekly tabs:
+   Monthly / Weekly tabs:
      Rows    : Top 10 PayerName_Raw sorted by Total Claim Count = COUNT(DISTINCT ClaimID)
-               (was every payer by Total Insurance Balance)
-     Drill   : Top 3 ClaimLevelDenialCode per payer by Total Insurance Balance (unchanged)
-     Filter  : ClaimLevelDenialCode not blank and not OA-102 / PI-148 / PR-51;
-               InsuranceBalance > 0 (unchanged)
-   Denial List is unchanged (Denial Code by Total Insurance Balance, drill to Insurance).
+     Drill   : Top 3 DenialCodeNormalized per payer by Total Claim Count
+     Filter  : DenialCode not blank; InsuranceBalance >= 1; DenialDate month / week
+   Denial List stays DenialCode by Total Insurance Balance, drill to Insurance.
    ============================================================================= */
 SET NOCOUNT ON;
 GO
@@ -55,7 +53,7 @@ BEGIN
         WHERE  WeekFolder IS NOT NULL
     );
 
-    SELECT d.ClaimKey, d.PayerName, d.DenialCode, d.DenialDescription, d.DenialDate, d.Bal
+    SELECT d.ClaimKey, d.PayerName, d.DenialCode, d.DenialCodeNormalized, d.DenialDescription, d.DenialDate, d.Bal
     INTO   #c
     FROM   dbo.fn_CB_DenialSummaryClaims() d
     WHERE  d.ClaimKey IS NOT NULL
@@ -64,7 +62,8 @@ BEGIN
       AND  (NULLIF(LTRIM(RTRIM(@PayerTypes)), N'') IS NULL
             OR d.PayerType IN (SELECT LTRIM(RTRIM(value)) FROM STRING_SPLIT(@PayerTypes, N'|')))
       AND  (NULLIF(LTRIM(RTRIM(@DenialCodes)), N'') IS NULL
-            OR d.DenialCode IN (SELECT LTRIM(RTRIM(value)) FROM STRING_SPLIT(@DenialCodes, N'|')))
+            OR d.DenialCode IN (SELECT LTRIM(RTRIM(value)) FROM STRING_SPLIT(@DenialCodes, N'|'))
+            OR d.DenialCodeNormalized IN (SELECT LTRIM(RTRIM(value)) FROM STRING_SPLIT(@DenialCodes, N'|')))
       AND  (@DenialFrom IS NULL OR d.DenialDate >= @DenialFrom)
       AND  (@DenialTo   IS NULL OR d.DenialDate <= @DenialTo);
 
@@ -112,7 +111,7 @@ BEGIN
     INTO   #pk
     FROM  (SELECT DISTINCT PayerName FROM #c) n;
 
-    SELECT c.ClaimKey, c.PayerName, k.PayerKey, c.DenialCode, c.DenialDescription, c.Bal,
+    SELECT c.ClaimKey, c.PayerName, k.PayerKey, c.DenialCodeNormalized AS DenialCode, c.DenialDescription, c.Bal,
            p.PeriodStart, p.PeriodYear
     INTO   #b
     FROM   #c c
@@ -134,11 +133,11 @@ BEGIN
                      ELSE 0 END
          FROM   #pr), 0);
 
-    /* Top 3 Denial Codes per insurance, by Total Insurance Balance, then No. of Claims */
+    /* Top 3 DenialCodeNormalized per insurance, by Total Claim Count, then balance */
     SELECT b.PayerKey, b.DenialCode,
            ISNULL(MIN(NULLIF(b.DenialDescription, N'')), N'') AS DenialDescription,
            ROW_NUMBER() OVER (PARTITION BY b.PayerKey
-                              ORDER BY SUM(b.Bal) DESC, COUNT(DISTINCT b.ClaimKey) DESC, b.DenialCode) AS CodeRank
+                              ORDER BY COUNT(DISTINCT b.ClaimKey) DESC, SUM(b.Bal) DESC, b.DenialCode) AS CodeRank
     INTO   #cr
     FROM   #b b
     JOIN   #pr p ON p.PayerKey = b.PayerKey AND p.PayerRank <= @TopPayers

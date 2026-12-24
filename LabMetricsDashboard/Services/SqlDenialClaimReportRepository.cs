@@ -460,6 +460,10 @@ GROUP BY LTRIM(RTRIM(CONVERT(nvarchar(100), [WeekFolder])));";
         if (!present.Contains("DenialCode")) return empty;
 
         var balanceExpr = BalanceExpr(present, balanceColumn);
+        // CoreBio Denial Summary keeps InsuranceBalance >= 1. Other labs keep balance > 0.
+        var balanceFilter = string.Equals(conn.Database, "CoreBio", StringComparison.OrdinalIgnoreCase)
+            ? $"{balanceExpr} >= 1"
+            : $"{balanceExpr} > 0";
 
         // Only the catalog columns this lab's table actually carries. A column configured but never
         // loaded would otherwise fail the whole query with "Invalid column name".
@@ -474,7 +478,7 @@ GROUP BY LTRIM(RTRIM(CONVERT(nvarchar(100), [WeekFolder])));";
         {
             "[DenialCode] IS NOT NULL",
             "LTRIM(RTRIM(CONVERT(nvarchar(255), [DenialCode]))) <> ''",
-            $"{balanceExpr} > 0"
+            balanceFilter
         };
 
         var codeMatch = BuildDenialCodeMatch(present);
@@ -504,7 +508,7 @@ GROUP BY LTRIM(RTRIM(CONVERT(nvarchar(100), [WeekFolder])));";
 SELECT COUNT_BIG(1) FROM dbo.ClaimLevelData
 WHERE [DenialCode] IS NOT NULL
   AND LTRIM(RTRIM(CONVERT(nvarchar(255), [DenialCode]))) <> ''
-  AND {balanceExpr} > 0;
+  AND {balanceFilter};
 
 SELECT COUNT_BIG(1) FROM dbo.ClaimLevelData WHERE {filter};
 
@@ -578,6 +582,9 @@ OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY;";
             || (!present.Contains("InsuranceBalance") && ResolveBalanceColumn(present, balanceColumn) is null)) return null;
 
         var balanceExpr = BalanceExpr(present, balanceColumn);
+        var balanceFilter = string.Equals(conn.Database, "CoreBio", StringComparison.OrdinalIgnoreCase)
+            ? $"{balanceExpr} >= 1"
+            : $"{balanceExpr} > 0";
 
         var selected = columns.Where(present.Contains).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
@@ -594,7 +601,7 @@ SELECT {LabClaimLineColumnCatalog.ToSqlSelectList(selected, isLineLevel: false)}
 FROM   dbo.ClaimLevelData
 WHERE  [DenialCode] IS NOT NULL
   AND  LTRIM(RTRIM(CONVERT(nvarchar(255), [DenialCode]))) <> ''
-  AND  {balanceExpr} > 0
+  AND  {balanceFilter}
 ORDER BY ISNULL({balanceExpr}, 0) DESC;";
 
         return new DeniedClaimExportQuery(sql, selected);

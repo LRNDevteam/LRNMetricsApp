@@ -113,35 +113,35 @@ BEGIN
         ('LIS', 'E4', N'NewStatus = System Test', NULL, 0),
         ('LIS', 'E5', N'NewStatus = Yet to be validated', NULL, 0),
         ('LIS', 'E6', N'NewStatus = CIP/Pending', NULL, 0),
-        ('PMS', 'F',  N'BilledStatus = Billed', NULL, 0),
-        ('PMS', 'F1', N'BilledStatus = Billed', NULL, 0),
-        ('PMS', 'G',  N'BilledStatus = Unbilled', NULL, 0),
+        ('PMS', 'F',  N'BilledStatus IN (Billed, Billed - Self Pay)', NULL, 0),
+        ('PMS', 'F1', N'BilledStatus IN (Billed, Billed - Self Pay)', NULL, 0),
+        ('PMS', 'G',  N'BilledStatus IN (Unbilled, Unbilled - Self Pay)', NULL, 0),
         ('PMS', 'H',  N'Formula: No. of Billed Claims (PMS F) - LIS Billed samples (LIS C), for the same period', NULL, 1),
-        ('PMS', 'I',  N'BilledStatus = Billed AND ClaimStatus = Fully Paid', NULL, 0),
-        ('PMS', 'J',  N'BilledStatus = Billed AND ClaimStatus = Patient Responsibility', NULL, 0),
-        ('PMS', 'K',  N'BilledStatus = Billed AND ClaimStatus = Fully Adjusted', NULL, 0),
-        ('PMS', 'L',  N'BilledStatus = Billed AND ClaimStatus = Partially Adjusted', NULL, 0),
-        ('PMS', 'M',  N'BilledStatus = Billed AND ClaimStatus = Partially Paid', NULL, 0),
-        ('PMS', 'N',  N'BilledStatus = Billed AND ClaimStatus = Patient Payment', NULL, 0),
-        ('PMS', 'O',  N'ClaimStatus IN (Denied, Fully Denied, No Response, Partially Denied)', NULL, 0),
-        ('PMS', 'O1', N'ClaimStatus IN (Denied, Fully Denied)', NULL, 0),
-        ('PMS', 'O2', N'ClaimStatus = Partially Denied', NULL, 0),
-        ('PMS', 'O3', N'ClaimStatus = No Response', NULL, 0),
-        ('Cash', 'P',  N'BilledStatus = Billed', N'ChargeAmount', 0),
-        ('Cash', 'P1', N'BilledStatus = Billed', N'ChargeAmount', 0),
-        ('Cash', 'Q',  N'BilledStatus = Unbilled', N'ChargeAmount', 0),
-        ('Cash', 'R',  N'BilledStatus = Billed AND ClaimStatus = Fully Paid', N'InsurancePayment', 0),
-        ('Cash', 'S',  N'BilledStatus = Billed', N'PatientBalance', 0),
-        ('Cash', 'T',  N'Formula: Total Billed ($) - Insurance Payment ($) - Partially Paid ($) - Patient Paid ($) - Insurance Balance ($) - Patient Responsibility ($)', NULL, 1),
-        ('Cash', 'U',  N'BilledStatus = Billed AND ClaimStatus = Partially Paid', N'InsurancePayment', 0),
-        ('Cash', 'V',  N'BilledStatus = Billed', N'PatientPayment', 0),
+        ('PMS', 'I',  N'BilledStatus IN (Billed, Billed - Self Pay) AND ClaimStatus = Fully Paid', NULL, 0),
+        ('PMS', 'J',  N'BilledStatus IN (Billed, Billed - Self Pay) AND ClaimStatus = Patient Responsibility', NULL, 0),
+        ('PMS', 'K',  N'BilledStatus IN (Billed, Billed - Self Pay) AND ClaimStatus = Fully Adjusted', NULL, 0),
+        ('PMS', 'L',  N'BilledStatus IN (Billed, Billed - Self Pay) AND ClaimStatus = Partially Adjusted', NULL, 0),
+        ('PMS', 'M',  N'BilledStatus IN (Billed, Billed - Self Pay) AND ClaimStatus = Partially Paid', NULL, 0),
+        ('PMS', 'N',  N'BilledStatus IN (Billed, Billed - Self Pay) AND ClaimStatus = Patient Payment', NULL, 0),
+        ('PMS', 'O',  N'BilledStatus IN (Billed, Billed - Self Pay) AND ClaimStatus IN (Denied, Fully Denied, No Response, Partially Denied)', NULL, 0),
+        ('PMS', 'O1', N'BilledStatus IN (Billed, Billed - Self Pay) AND ClaimStatus IN (Denied, Fully Denied)', NULL, 0),
+        ('PMS', 'O2', N'BilledStatus IN (Billed, Billed - Self Pay) AND ClaimStatus = Partially Denied', NULL, 0),
+        ('PMS', 'O3', N'BilledStatus IN (Billed, Billed - Self Pay) AND ClaimStatus = No Response', NULL, 0),
+        ('Cash', 'P',  N'BilledStatus IN (Billed, Billed - Self Pay)', N'ChargeAmount', 0),
+        ('Cash', 'P1', N'BilledStatus IN (Billed, Billed - Self Pay)', N'ChargeAmount', 0),
+        ('Cash', 'Q',  N'BilledStatus IN (Unbilled, Unbilled - Self Pay)', N'ChargeAmount', 0),
+        ('Cash', 'R',  N'BilledStatus IN (Billed, Billed - Self Pay) AND ClaimStatus = Fully Paid', N'InsurancePayment', 0),
+        ('Cash', 'S',  N'BilledStatus IN (Billed, Billed - Self Pay)', N'PatientBalance', 0),
+        ('Cash', 'T',  N'Formula: Total Billed ($) - Insurance Payment ($) - Patient Responsibility ($) - Partially Paid ($) - Patient Paid ($) - Insurance Balance ($)', NULL, 1),
+        ('Cash', 'U',  N'BilledStatus IN (Billed, Billed - Self Pay) AND ClaimStatus <> Fully Paid', N'InsurancePayment', 0),
+        ('Cash', 'V',  N'BilledStatus IN (Billed, Billed - Self Pay)', N'PatientPayment', 0),
         ('Cash', 'W',  N'BilledStatus IN (Billed, Billed - Self Pay)', N'InsuranceBalance', 0),
         ('Cash', 'W1', N'BilledStatus IN (Billed, Billed - Self Pay) AND ClaimStatus IN (Denied, Fully Denied)', N'InsuranceBalance', 0),
         ('Cash', 'W2', N'BilledStatus IN (Billed, Billed - Self Pay) AND ClaimStatus NOT IN (Denied, Fully Denied, No Response)', N'InsuranceBalance', 0),
         ('Cash', 'W3', N'BilledStatus IN (Billed, Billed - Self Pay) AND ClaimStatus = No Response', N'InsuranceBalance', 0),
-        ('Avg', 'X',  N'Formula: (Insurance Payment $ + Patient Paid $) / No. of Billed Claims (PMS F)', NULL, 1),
+        ('Avg', 'X',  N'Formula: (Insurance Payment $ + Partially Paid $) / No. of Billed Claims (PMS F)', NULL, 1),
         ('Avg', 'Y',  N'Formula: (Insurance Payment $ + Partially Paid $) / (Fully Paid + Partially Paid claims)', NULL, 1),
-        ('Avg', 'Z',  N'Formula: (Insurance Payment $ + Partially Paid $) / (Fully Paid + Partially Paid + Patient Responsibility + Adjusted + Partially Adjusted + Patient Paid + Fully Denied + Partially Denied claims)', NULL, 1);
+        ('Avg', 'Z',  N'Formula: (Insurance Payment $ + Partially Paid $) / (Fully Paid + Partially Paid + Patient Responsibility + Adjusted + Partially Adjusted + Patient Paid + Fully Denied + No Response claims)', NULL, 1);
 
     DECLARE @RuleText NVARCHAR(1000), @AmountCol NVARCHAR(100), @IsFormula BIT;
     SELECT @RuleText = RuleText, @AmountCol = AmountCol, @IsFormula = IsFormula
@@ -252,21 +252,16 @@ BEGIN
             INSERT INTO @Comp VALUES
                 (1, N'Calculation', N'',  'Cash', N'P', NULL, 1, 0),
                 (2, N'Calculation', N'-', 'Cash', N'R', NULL, 1, 0),
-                (3, N'Calculation', N'-', 'Cash', N'U', NULL, 1, 0),
-                (4, N'Calculation', N'-', 'Cash', N'V', NULL, 1, 0),
-                (5, N'Calculation', N'-', 'Cash', N'W', NULL, 1, 0),
-                (6, N'Calculation', N'-', 'Cash', N'S', NULL, 1, 0),
+                (3, N'Calculation', N'-', 'Cash', N'S', NULL, 1, 0),
+                (4, N'Calculation', N'-', 'Cash', N'U', NULL, 1, 0),
+                (5, N'Calculation', N'-', 'Cash', N'V', NULL, 1, 0),
+                (6, N'Calculation', N'-', 'Cash', N'W', NULL, 1, 0),
                 (9, N'Result',      N'=', 'Cash', N'T', NULL, 1, 1);
         ELSE
         BEGIN
-            IF @RowCode = N'X'
-                INSERT INTO @Comp VALUES
-                    (1, N'Numerator', N'',  'Cash', N'R', NULL, 1, 0),
-                    (2, N'Numerator', N'+', 'Cash', N'V', NULL, 1, 0);
-            ELSE
-                INSERT INTO @Comp VALUES
-                    (1, N'Numerator', N'',  'Cash', N'R', NULL, 1, 0),
-                    (2, N'Numerator', N'+', 'Cash', N'U', NULL, 1, 0);
+            INSERT INTO @Comp VALUES
+                (1, N'Numerator', N'',  'Cash', N'R', NULL, 1, 0),
+                (2, N'Numerator', N'+', 'Cash', N'U', NULL, 1, 0);
             INSERT INTO @Comp VALUES (4, N'Numerator', N'=', NULL, NULL, N'Total Payments ($)', 1, 1);
             IF @RowCode = N'X'
                 INSERT INTO @Comp VALUES (11, N'Denominator', N'', 'PMS', N'F', NULL, 0, 0);
@@ -283,7 +278,7 @@ BEGIN
                     (15, N'Denominator', N'+', 'PMS', N'L',  NULL, 0, 0),
                     (16, N'Denominator', N'+', 'PMS', N'N',  NULL, 0, 0),
                     (17, N'Denominator', N'+', 'PMS', N'O1', NULL, 0, 0),
-                    (18, N'Denominator', N'+', 'PMS', N'O2', NULL, 0, 0);
+                    (18, N'Denominator', N'+', 'PMS', N'O3', NULL, 0, 0);
             IF @RowCode <> N'X'
                 INSERT INTO @Comp VALUES (19, N'Denominator', N'=', NULL, NULL,
                     CASE @RowCode WHEN N'Y' THEN N'Paid claims' ELSE N'Adjudicated claims' END, 0, 1);
@@ -488,18 +483,19 @@ BEGIN
       AND (@HasClinic   = 0 OR LTRIM(RTRIM(ISNULL(CONVERT(NVARCHAR(300), c.ClinicName), N'')))        IN (SELECT Val FROM #Filters WHERE Dim = 'Clinic'))
       AND (@HasProvider = 0 OR LTRIM(RTRIM(ISNULL(CONVERT(NVARCHAR(300), c.ReferringProvider), N''))) IN (SELECT Val FROM #Filters WHERE Dim = 'Provider'))
       AND (@HasRep      = 0 OR LTRIM(RTRIM(ISNULL(CONVERT(NVARCHAR(300), c.SalesRepname), N'')))      IN (SELECT Val FROM #Filters WHERE Dim = 'Rep'))
-      AND (   (@RowCode IN (N'F', N'F1', N'P', N'P1', N'S', N'V') AND n.BS = N'BILLED')
-           OR (@RowCode IN (N'G', N'Q') AND n.BS = N'UNBILLED')
-           OR (@RowCode IN (N'I', N'R') AND n.BS = N'BILLED' AND n.CS = N'FULLY PAID')
-           OR (@RowCode = N'J'  AND n.BS = N'BILLED' AND n.CS = N'PATIENT RESPONSIBILITY')
-           OR (@RowCode = N'K'  AND n.BS = N'BILLED' AND n.CS = N'FULLY ADJUSTED')
-           OR (@RowCode = N'L'  AND n.BS = N'BILLED' AND n.CS = N'PARTIALLY ADJUSTED')
-           OR (@RowCode IN (N'M', N'U') AND n.BS = N'BILLED' AND n.CS = N'PARTIALLY PAID')
-           OR (@RowCode = N'N'  AND n.BS = N'BILLED' AND n.CS = N'PATIENT PAYMENT')
-           OR (@RowCode = N'O'  AND n.CS IN (N'DENIED', N'FULLY DENIED', N'NO RESPONSE', N'PARTIALLY DENIED'))
-           OR (@RowCode = N'O1' AND n.CS IN (N'DENIED', N'FULLY DENIED'))
-           OR (@RowCode = N'O2' AND n.CS = N'PARTIALLY DENIED')
-           OR (@RowCode = N'O3' AND n.CS = N'NO RESPONSE')
+      AND (   (@RowCode IN (N'F', N'F1', N'P', N'P1', N'S', N'V') AND n.BS IN (N'BILLED', N'BILLED - SELF PAY'))
+           OR (@RowCode IN (N'G', N'Q') AND n.BS IN (N'UNBILLED', N'UNBILLED - SELF PAY'))
+           OR (@RowCode IN (N'I', N'R') AND n.BS IN (N'BILLED', N'BILLED - SELF PAY') AND n.CS = N'FULLY PAID')
+           OR (@RowCode = N'J'  AND n.BS IN (N'BILLED', N'BILLED - SELF PAY') AND n.CS = N'PATIENT RESPONSIBILITY')
+           OR (@RowCode = N'K'  AND n.BS IN (N'BILLED', N'BILLED - SELF PAY') AND n.CS = N'FULLY ADJUSTED')
+           OR (@RowCode = N'L'  AND n.BS IN (N'BILLED', N'BILLED - SELF PAY') AND n.CS = N'PARTIALLY ADJUSTED')
+           OR (@RowCode = N'M'  AND n.BS IN (N'BILLED', N'BILLED - SELF PAY') AND n.CS = N'PARTIALLY PAID')
+           OR (@RowCode = N'U'  AND n.BS IN (N'BILLED', N'BILLED - SELF PAY') AND n.CS <> N'FULLY PAID')
+           OR (@RowCode = N'N'  AND n.BS IN (N'BILLED', N'BILLED - SELF PAY') AND n.CS = N'PATIENT PAYMENT')
+           OR (@RowCode = N'O'  AND n.BS IN (N'BILLED', N'BILLED - SELF PAY') AND n.CS IN (N'DENIED', N'FULLY DENIED', N'NO RESPONSE', N'PARTIALLY DENIED'))
+           OR (@RowCode = N'O1' AND n.BS IN (N'BILLED', N'BILLED - SELF PAY') AND n.CS IN (N'DENIED', N'FULLY DENIED'))
+           OR (@RowCode = N'O2' AND n.BS IN (N'BILLED', N'BILLED - SELF PAY') AND n.CS = N'PARTIALLY DENIED')
+           OR (@RowCode = N'O3' AND n.BS IN (N'BILLED', N'BILLED - SELF PAY') AND n.CS = N'NO RESPONSE')
            OR (@RowCode = N'W'  AND n.BS IN (N'BILLED', N'BILLED - SELF PAY'))
            OR (@RowCode = N'W1' AND n.BS IN (N'BILLED', N'BILLED - SELF PAY') AND n.CS IN (N'DENIED', N'FULLY DENIED'))
            OR (@RowCode = N'W2' AND n.BS IN (N'BILLED', N'BILLED - SELF PAY') AND n.CS NOT IN (N'DENIED', N'FULLY DENIED', N'NO RESPONSE'))

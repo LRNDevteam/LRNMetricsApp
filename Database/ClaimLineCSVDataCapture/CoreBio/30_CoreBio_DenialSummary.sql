@@ -4,25 +4,23 @@
    Source   : dbo.ClaimLevelData (Claim Level)
 
    Client sheet (CoreBio Denial Summary):
-     Denial Code = ClaimLevelData.ClaimLevelDenialCode as written ("PR-197", "CO-279, PR-197")
-                   (client logic change 2026-10-27; was DenialCode, see script 31).
+     Denial Code = ClaimLevelData.DenialCode as written ("PR100", "CO279; PR197").
+                   Monthly / Weekly drill-down uses DenialCodeNormalized.
      Balance     = ClaimLevelData.InsuranceBalance (TotalInsuranceBalance is empty on
                    this file); shown as Total Insurance Balance.
      1. Monthly
-          Filter  : Denial Code not blank and not OA-102 / PI-148 / PR-51
-                    (client logic change 2026-10-26; was CO-109 / PI-149 / PR-51);
-                    Insurance Balance > 0
-          Columns : Denial Month = CheckDate month, every month up to the end of the
+          Filter  : DenialCode not blank; InsuranceBalance >= 1
+          Columns : Denial Month = DenialDate month, every month up to the end of the
                     newest ClaimLevelData WeekFolder, a "yyyy | Total" per year, Grand Total
-          Rows    : Top 10 PayerName_Raw by No. of Claims (client logic change 2026-10-30;
-                    was every payer by Total Insurance Balance, see script 32), each
-                    drilled down to its Top 3 Denial Codes by Total Insurance Balance
+          Rows    : Top 10 PayerName_Raw by No. of Claims, each drilled down to its
+                    Top 3 DenialCodeNormalized by Total Claim Count
           Values  : No. of Claims = COUNT(DISTINCT ClaimID),
                     Total Insurance Balance = SUM(InsuranceBalance)
-     2. Weekly - as Monthly; Denial Week = the 4 Wednesday-Tuesday CheckDate weeks ending
-                 with the week of the newest WeekFolder end date (= DepositWeek 1-4)
+     2. Weekly - as Monthly; Denial Week = the 4 Wednesday-Tuesday DenialDate weeks ending
+                 with the week of the newest WeekFolder end date
+                 (current file: Nov 18 2026 to Dec 15 2026)
      3. Denial List
-          Filter  : Denial Code not blank; Insurance Balance > 0
+          Filter  : DenialCode not blank; InsuranceBalance >= 1
           Rows    : Denial Code, drill down to Insurance (PayerName_Raw) by balance
           Values  : No. of Claims, Total Insurance Balance; sorted by balance DESC
 
@@ -31,7 +29,7 @@
 
    Filter parameters (all read SPs):
      @PayerNames / @PayerTypes / @DenialCodes : '|' separated lists
-     @DenialFrom / @DenialTo                  : Denial Date (CheckDate) range
+     @DenialFrom / @DenialTo                  : Denial Date range
    With no filter the read SPs return the snapshot table filled at ingest; any
    filter (or @ForceLive = 1) aggregates live through the same logic.
    ============================================================================= */
@@ -54,8 +52,8 @@ SELECT
     CAST(NULLIF(LTRIM(RTRIM(CONVERT(NVARCHAR(255), c.ClaimID))), '') AS NVARCHAR(200))            AS ClaimID,
     CAST(ISNULL(NULLIF(LTRIM(RTRIM(CONVERT(NVARCHAR(500), c.PayerName_Raw))), ''), 'Unknown') AS NVARCHAR(500)) AS PayerName,
     CAST(ISNULL(NULLIF(LTRIM(RTRIM(CONVERT(NVARCHAR(200), c.PayerType))), ''), 'Unknown') AS NVARCHAR(200))     AS PayerType,
-    CAST(NULLIF(LTRIM(RTRIM(CONVERT(NVARCHAR(400), c.ClaimLevelDenialCode))), '') AS NVARCHAR(400)) AS DenialCode,
-    COALESCE(TRY_CONVERT(DATE, c.CheckDate, 101), TRY_CAST(c.CheckDate AS DATE))                  AS DenialDate,
+    CAST(NULLIF(LTRIM(RTRIM(CONVERT(NVARCHAR(400), c.DenialCode))), '') AS NVARCHAR(400)) AS DenialCode,
+    COALESCE(TRY_CONVERT(DATE, c.DenialDate, 101), TRY_CAST(c.DenialDate AS DATE))                  AS DenialDate,
     ISNULL(TRY_CONVERT(DECIMAL(18,2),
                        REPLACE(REPLACE(LTRIM(RTRIM(CONVERT(NVARCHAR(100), c.InsuranceBalance))), '$', ''), ',', '')), 0)
                                                                                                   AS TotalInsuranceBalance
@@ -87,8 +85,8 @@ RETURN
 GO
 
 /* ---------------------------------------------------------------------------
-   Monthly / Weekly / tiles claim rows: one row per claim with a Denial Code other
-   than OA-102 / PI-148 / PR-51 and Insurance Balance > 0. Denial Date = CheckDate.
+   Monthly / Weekly / tiles claim rows: DenialCode not blank and InsuranceBalance >= 1.
+   Denial Date = DenialDate. Drill-down code = DenialCodeNormalized.
    --------------------------------------------------------------------------- */
 CREATE OR ALTER FUNCTION dbo.fn_CB_DenialSummaryClaims()
 RETURNS TABLE
@@ -97,16 +95,17 @@ RETURN
     SELECT NULLIF(LTRIM(RTRIM(CONVERT(NVARCHAR(255), c.ClaimID))), N'')                AS ClaimKey,
            CAST(LTRIM(RTRIM(ISNULL(CONVERT(NVARCHAR(500), c.PayerName_Raw), N''))) AS NVARCHAR(500)) AS PayerName,
            CAST(LTRIM(RTRIM(ISNULL(CONVERT(NVARCHAR(200), c.PayerType), N''))) AS NVARCHAR(200))     AS PayerType,
-           CAST(LTRIM(RTRIM(CONVERT(NVARCHAR(400), c.ClaimLevelDenialCode))) AS NVARCHAR(400)) AS DenialCode,
+           CAST(LTRIM(RTRIM(CONVERT(NVARCHAR(400), c.DenialCode))) AS NVARCHAR(400)) AS DenialCode,
+           CAST(ISNULL(NULLIF(LTRIM(RTRIM(CONVERT(NVARCHAR(400), c.DenialCodeNormalized))), N''),
+                       LTRIM(RTRIM(CONVERT(NVARCHAR(400), c.DenialCode)))) AS NVARCHAR(400)) AS DenialCodeNormalized,
            LTRIM(RTRIM(ISNULL(CONVERT(NVARCHAR(4000), c.DenialDescription), N'')))     AS DenialDescription,
-           COALESCE(TRY_CONVERT(DATE, c.CheckDate, 101), TRY_CAST(c.CheckDate AS DATE)) AS DenialDate,
+           COALESCE(TRY_CONVERT(DATE, c.DenialDate, 101), TRY_CAST(c.DenialDate AS DATE)) AS DenialDate,
            ISNULL(b.Bal, 0)                                                             AS Bal
     FROM   dbo.ClaimLevelData c
     CROSS  APPLY (SELECT TRY_CONVERT(DECIMAL(18,2),
                          REPLACE(REPLACE(LTRIM(RTRIM(CONVERT(NVARCHAR(100), c.InsuranceBalance))), N'$', N''), N',', N'')) AS Bal) b
-    WHERE  LTRIM(RTRIM(ISNULL(CONVERT(NVARCHAR(400), c.ClaimLevelDenialCode), N''))) <> N''
-      AND  UPPER(LTRIM(RTRIM(CONVERT(NVARCHAR(400), c.ClaimLevelDenialCode)))) NOT IN (N'OA-102', N'PI-148', N'PR-51')
-      AND  ISNULL(b.Bal, 0) > 0;
+    WHERE  LTRIM(RTRIM(ISNULL(CONVERT(NVARCHAR(400), c.DenialCode), N''))) <> N''
+      AND  ISNULL(b.Bal, 0) >= 1;
 GO
 
 /* Insurance grouping key: letters and digits only, upper case
@@ -272,7 +271,7 @@ BEGIN
         WHERE  WeekFolder IS NOT NULL
     );
 
-    SELECT d.ClaimKey, d.PayerName, d.DenialCode, d.DenialDescription, d.DenialDate, d.Bal
+    SELECT d.ClaimKey, d.PayerName, d.DenialCode, d.DenialCodeNormalized, d.DenialDescription, d.DenialDate, d.Bal
     INTO   #c
     FROM   dbo.fn_CB_DenialSummaryClaims() d
     WHERE  d.ClaimKey IS NOT NULL
@@ -281,7 +280,8 @@ BEGIN
       AND  (NULLIF(LTRIM(RTRIM(@PayerTypes)), N'') IS NULL
             OR d.PayerType IN (SELECT LTRIM(RTRIM(value)) FROM STRING_SPLIT(@PayerTypes, N'|')))
       AND  (NULLIF(LTRIM(RTRIM(@DenialCodes)), N'') IS NULL
-            OR d.DenialCode IN (SELECT LTRIM(RTRIM(value)) FROM STRING_SPLIT(@DenialCodes, N'|')))
+            OR d.DenialCode IN (SELECT LTRIM(RTRIM(value)) FROM STRING_SPLIT(@DenialCodes, N'|'))
+            OR d.DenialCodeNormalized IN (SELECT LTRIM(RTRIM(value)) FROM STRING_SPLIT(@DenialCodes, N'|')))
       AND  (@DenialFrom IS NULL OR d.DenialDate >= @DenialFrom)
       AND  (@DenialTo   IS NULL OR d.DenialDate <= @DenialTo);
 
@@ -329,7 +329,7 @@ BEGIN
     INTO   #pk
     FROM  (SELECT DISTINCT PayerName FROM #c) n;
 
-    SELECT c.ClaimKey, c.PayerName, k.PayerKey, c.DenialCode, c.DenialDescription, c.Bal,
+    SELECT c.ClaimKey, c.PayerName, k.PayerKey, c.DenialCodeNormalized AS DenialCode, c.DenialDescription, c.Bal,
            p.PeriodStart, p.PeriodYear
     INTO   #b
     FROM   #c c
@@ -351,11 +351,11 @@ BEGIN
                      ELSE 0 END
          FROM   #pr), 0);
 
-    /* Top 3 Denial Codes per insurance, by Total Insurance Balance, then No. of Claims */
+    /* Top 3 DenialCodeNormalized per insurance, by Total Claim Count, then balance */
     SELECT b.PayerKey, b.DenialCode,
            ISNULL(MIN(NULLIF(b.DenialDescription, N'')), N'') AS DenialDescription,
            ROW_NUMBER() OVER (PARTITION BY b.PayerKey
-                              ORDER BY SUM(b.Bal) DESC, COUNT(DISTINCT b.ClaimKey) DESC, b.DenialCode) AS CodeRank
+                              ORDER BY COUNT(DISTINCT b.ClaimKey) DESC, SUM(b.Bal) DESC, b.DenialCode) AS CodeRank
     INTO   #cr
     FROM   #b b
     JOIN   #pr p ON p.PayerKey = b.PayerKey AND p.PayerRank <= @TopPayers
@@ -517,7 +517,7 @@ GO
 
 /* ---------------------------------------------------------------------------
    Tiles - Denied Claims, Insurance Balance, Denial Codes, Insurances: every claim
-   of fn_CB_DenialSummaryClaims, whatever its Check Date
+   of fn_CB_DenialSummaryClaims, whatever its Denial Date
    --------------------------------------------------------------------------- */
 CREATE OR ALTER PROCEDURE dbo.usp_CB_DenialSummaryTiles_Compute
 AS
@@ -606,7 +606,7 @@ BEGIN
            d.TotalInsuranceBalance AS Bal
     INTO   #b
     FROM   dbo.fn_CB_DenialClaims(@PayerNames, @PayerTypes, @DenialCodes, @DenialFrom, @DenialTo) d
-    WHERE  d.TotalInsuranceBalance > 0
+    WHERE  d.TotalInsuranceBalance >= 1
       AND  d.DenialCode IS NOT NULL
       AND  (@DenialCodeSearch IS NULL
             OR NOT EXISTS (SELECT 1
@@ -672,12 +672,12 @@ BEGIN
 
     SELECT DISTINCT PayerName AS Value
     FROM   dbo.vw_CB_DenialClaims
-    WHERE  ClaimID IS NOT NULL AND (DenialCode IS NOT NULL OR TotalInsuranceBalance > 0)
+    WHERE  ClaimID IS NOT NULL AND (DenialCode IS NOT NULL OR TotalInsuranceBalance >= 1)
     ORDER  BY Value;
 
     SELECT DISTINCT PayerType AS Value
     FROM   dbo.vw_CB_DenialClaims
-    WHERE  ClaimID IS NOT NULL AND (DenialCode IS NOT NULL OR TotalInsuranceBalance > 0)
+    WHERE  ClaimID IS NOT NULL AND (DenialCode IS NOT NULL OR TotalInsuranceBalance >= 1)
     ORDER  BY Value;
 
     SELECT DISTINCT DenialCode AS Value
