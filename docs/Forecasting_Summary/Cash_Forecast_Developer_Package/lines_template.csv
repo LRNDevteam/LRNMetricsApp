@@ -1,0 +1,5 @@
+claim_id,cpt,units,expected_amount,paid_amount
+CLM-0001,87798,16,561.44,
+CLM-0001,87086,1,10.12,
+CLM-0002,80053,1,10.56,9.80
+CLM-0002,85025,1,7.77,7.10

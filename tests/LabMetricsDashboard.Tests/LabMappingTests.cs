@@ -273,6 +273,15 @@ public sealed class LabMappingTests
         Assert.False(LabMappingEditor.Validate(Claim, """{"Columns":[{"Name":"A","Required":"maybe"}]}""", null).IsValid);
     }
 
+    [Fact]
+    public void A_formula_cannot_be_required()
+    {
+        var result = LabMappingEditor.Validate(Claim,
+            """{"Columns":[{"Name":"[Claim ICD List] {ICDCode}","Required":true},{"Name":"Claim ICD List"}]}""", null);
+
+        Assert.Contains("formula", Assert.Single(result.Errors));
+    }
+
     // ── Saving ────────────────────────────────────────────────────────────────
 
     [Theory]

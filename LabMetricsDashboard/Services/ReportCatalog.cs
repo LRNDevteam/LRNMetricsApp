@@ -52,7 +52,10 @@ public static class ReportCatalog
         new("Coding Validation",       "Coding Validation",       "Coding",   "bi-pencil-square",        GroupAnalytics, "Coding",                 "Summary",                 "EnableCoding"),
         new("Payer Policy Validation", "Payer Policy Validation", "Policy",   "bi-shield-check",         GroupAnalytics, "PayerPolicyValidation",  "Index",                   "EnablePrediction"),
         new("Prediction Analysis",     "Prediction Analysis",     "Predict",  "bi-activity",             GroupAnalytics, "Prediction",             "Index",                   "EnablePrediction"),
-        new("Forecasting",             "Forecasting",             "Forecast", "bi-calendar3",            GroupAnalytics, "Prediction",             "ForecastingSummary",      "EnableForcast")
+        new("Forecasting",             "Forecasting",             "Forecast", "bi-calendar3",            GroupAnalytics, "Prediction",             "ForecastingSummary",      "EnableForcast"),
+        // Cash Forecast (plan Part 12). Its tile appears once the tracker returns a "Cash Forecast" column: LRN.SnapshotGenerator's
+        // weekly workbook (Part 13) writes it, after 04_CashForecast_ReportType.sql; until then this entry shows nothing.
+        new("Cash Forecast",           "Cash Forecast",           "Cash",     "bi-cash-coin",            GroupAnalytics, "CashForecast",           "Index",                   "EnableCashForecast")
     ];
 
     /// <summary>

@@ -13,18 +13,23 @@
     .mv-filter .form-label { margin-bottom: .25rem; font-size: .74rem; color: #475569; font-weight: 800; text-transform: uppercase; }
     .mv-info-banner { background: #E8F1F9; border: 1px solid #C6DCEE; color: #1F3B57; padding: .55rem .75rem; border-radius: 8px; font-size: .8rem; }
     .mv-grid-wrap { position: relative; }
-    .mv-grid-scroll { overflow: auto; max-height: calc(100vh - 330px); min-height: 280px; }
-    .mv-table { min-width: 1100px; font-size: .82rem; }
+    /* Fits the width (no horizontal scroll): fixed column widths, long text wraps. Minimum height keeps
+       the grid steady; past the maximum it scrolls vertically under a sticky header. */
+    .mv-grid-scroll { overflow-x: hidden; overflow-y: auto; min-height: 360px; max-height: max(360px, calc(100vh - 360px)); }
+    .mv-table { width: 100%; table-layout: fixed; font-size: .82rem; }
     .mv-table th, .mv-table td { border: 1px solid #d8e1ee; }
-    .mv-table thead th { position: sticky; top: 0; z-index: 2; background: #f8fafc; color: #0f172a; white-space: nowrap; font-size: .75rem; text-transform: uppercase; letter-spacing: .02em; }
-    .mv-table tbody td { vertical-align: middle; }
+    .mv-table thead th { position: sticky; top: 0; z-index: 2; background: #f8fafc; color: #0f172a; font-size: .75rem; text-transform: uppercase; letter-spacing: .02em; vertical-align: middle; }
+    .mv-table tbody td { vertical-align: middle; white-space: normal !important; overflow-wrap: anywhere; }
+    .mv-table .mv-badge { white-space: normal; }
+    .mv-decide { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
+    .mv-footer .pagination { margin: 0; }
     .mv-primary { font-weight: 800; color: #0f172a; }
     .mv-badge { display: inline-flex; align-items: center; border-radius: 999px; padding: .15rem .5rem; font-size: .72rem; font-weight: 800; background: #eef2f7; color: #334155; white-space: nowrap; }
     .mv-badge.pending { background: #FDF3E3; color: #B7791F; }
     .mv-badge.sla { background: #FBEAE9; color: #B3261E; }
     .mv-badge.on { background: #dcfce7; color: #166534; }
     .mv-badge.off { background: #fee2e2; color: #991b1b; }
-    .mv-diff { font-size: .76rem; color: #475569; max-width: 340px; white-space: normal; }
+    .mv-diff { font-size: .76rem; color: #475569; white-space: normal; }
     .mv-loader { display: none; position: absolute; inset: 0; z-index: 5; align-items: center; justify-content: center; background: rgba(248, 250, 252, .74); }
     .mv-loader.active { display: flex; }
     .mv-loader-box { background: #0f172a; color: white; border-radius: 8px; padding: .75rem 1rem; display: inline-flex; gap: .7rem; align-items: center; }
@@ -72,15 +77,33 @@
         <div class="mv-loader" id="gridLoader"><div class="mv-loader-box"><span class="spinner-border spinner-border-sm"></span><span>Loading...</span></div></div>
         <div class="mv-grid-scroll">
             <table class="table table-sm table-hover table-bordered align-middle mv-table mb-0">
+                <colgroup>
+                    @if (Model.CanWrite) { <col style="width:40px" /> }
+                    <col style="width:10%" />
+                    <col style="width:8%" />
+                    <col style="width:15%" />
+                    <col style="width:14%" />
+                    <col style="width:27%" />
+                    <col style="width:12%" />
+                    <col style="width:13%" />
+                    @if (Model.CanWrite) { <col style="width:170px" /> }
+                </colgroup>
                 <thead><tr>
-                    @if (Model.CanWrite) { <th style="width:34px;text-align:center;"><input type="checkbox" id="selectAll" /></th> }
+                    @if (Model.CanWrite) { <th style="text-align:center;"><input type="checkbox" id="selectAll" aria-label="Select every pending request on this page" /></th> }
                     <th>Master</th><th>Action</th><th>Payer</th><th>Submitted By</th><th>Field Changes</th><th>SLA</th><th>Status</th>
                     @if (Model.CanWrite) { <th class="text-end">Decision</th> }
                 </tr></thead>
                 <tbody id="rows"></tbody>
             </table>
         </div>
-        <div class="mv-footer"><small id="pageInfo" class="text-muted"></small><div class="btn-group"><button class="btn btn-outline-secondary btn-sm" id="prevBtn">Previous</button><button class="btn btn-outline-secondary btn-sm" id="nextBtn">Next</button></div></div>
+        <div class="mv-footer flex-wrap">
+            <small id="pageInfo" class="text-muted"></small>
+            <div class="d-flex align-items-center gap-2 flex-wrap">
+                <label class="text-muted mb-0" for="pageSizeSel" style="font-size:.78rem;font-weight:700;">Rows per page</label>
+                <select id="pageSizeSel" class="form-select form-select-sm" style="width:auto;"><option>10</option><option>25</option><option selected>50</option><option>100</option></select>
+                <nav aria-label="Request pages" id="pager"></nav>
+            </div>
+        </div>
     </div>
 </div>
 
@@ -105,6 +128,7 @@
 }
 
 @section Scripts {
+<script nonce='@Context.Items["CspNonce"]' src="~/js/table-pager.js" asp-append-version="true"></script>
 <script nonce='@Context.Items["CspNonce"]'>
 (function(){
 const canAct=@(Model.CanWrite ? "true" : "false");
@@ -150,7 +174,7 @@ function renderRows(items){
   const cols=canAct?9:7;
   document.getElementById('rows').innerHTML=(items||[]).map(x=>{
     const cb=canAct?`<td style="text-align:center;">${x.status==='Pending'?`<input type="checkbox" class="rowCheck" value="${x.approvalRequestId}">`:''}</td>`:'';
-    const act=canAct?`<td class="text-end text-nowrap">${x.status==='Pending'?`<button class="btn btn-sm btn-success approve" data-id="${x.approvalRequestId}">Approve</button> <button class="btn btn-sm btn-outline-danger reject" data-id="${x.approvalRequestId}" data-name="${esc(x.payerName)}">Reject</button>`:''}</td>`:'';
+    const act=canAct?`<td>${x.status==='Pending'?`<div class="mv-decide"><button class="btn btn-sm btn-success approve" data-id="${x.approvalRequestId}">Approve</button><button class="btn btn-sm btn-outline-danger reject" data-id="${x.approvalRequestId}" data-name="${esc(x.payerName)}">Reject</button></div>`:''}</td>`:'';
     return `<tr>${cb}<td>${masterLabel(x.master)}</td><td>${esc(x.actionType)}</td><td class="mv-primary">${esc(x.payerName)}</td><td>${esc(x.submittedBy)}<div class="text-muted" style="font-size:.72rem;">${new Date(x.submittedOn).toLocaleString()}</div></td><td class="mv-diff">${esc(x.changeSummary||'—')}</td><td>${slaBadge(x)}</td><td>${statusBadge(x)}</td>${act}</tr>`;
   }).join('')||emptyStateHtml(cols);
   const selectAll=document.getElementById('selectAll');if(selectAll)selectAll.checked=false;
@@ -163,16 +187,18 @@ async function load(){
     if(!r.ok){document.getElementById('rows').innerHTML=`<tr><td colspan="9"><div class="mv-empty text-danger">${esc(await errorText(r))}</div></td></tr>`;return;}
     const d=await r.json();
     totalPages=d.totalPages||1;
-    document.getElementById('pageInfo').textContent=`Page ${d.page||1} of ${totalPages} - ${d.totalCount||0} request(s)`;
     renderRows(d.items);
+    const total=d.totalCount||0,n=(d.items||[]).length,first=(page-1)*pageSize+1;
+    document.getElementById('pageInfo').textContent=total?`Showing ${first}–${first+n-1} of ${total} request(s)`:'';
+    window.renderTablePager(document.getElementById('pager'),page,totalPages,p=>{page=p;load();});
+    document.querySelector('.mv-grid-scroll').scrollTop=0;
   }catch(e){document.getElementById('rows').innerHTML='<tr><td colspan="9"><div class="mv-empty text-danger">Unable to load the approval queue.</div></td></tr>';}
   finally{setBusy(false);}
 }
 document.getElementById('filterForm').onsubmit=e=>{e.preventDefault();page=1;load();};
 document.querySelector('[name=status]').onchange=()=>{page=1;load();};
 document.querySelector('[name=master]').onchange=()=>{page=1;load();};
-document.getElementById('prevBtn').onclick=()=>{if(page>1){page--;load();}};
-document.getElementById('nextBtn').onclick=()=>{if(page<totalPages){page++;load();}};
+document.getElementById('pageSizeSel').onchange=e=>{pageSize=Number(e.target.value)||50;page=1;load();};
 
 if(canAct){
   function selected(){return [...document.querySelectorAll('.rowCheck:checked')].map(x=>Number(x.value));}

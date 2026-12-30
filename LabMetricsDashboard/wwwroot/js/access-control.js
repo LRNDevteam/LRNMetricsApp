@@ -90,12 +90,34 @@
 
     // ── Roles ──────────────────────────────────────────────────────────────────
 
-    function renderRoles() {
+    const ROLE_PAGE_SIZE = 15;
+    let rolePage = 1;
+
+    /** showChosen: turn to the page holding the chosen role (on load from a link, or after picking one). */
+    function renderRoles(showChosen) {
         const term = $('acRoleSearch').value.trim().toLowerCase();
-        $('acRoles').innerHTML = roles.filter(r => r.roleName.toLowerCase().includes(term)).map(r =>
+        const found = roles.filter(r => r.roleName.toLowerCase().includes(term));
+        const pages = Math.max(1, Math.ceil(found.length / ROLE_PAGE_SIZE));
+        if (showChosen === true && role) {
+            const at = found.findIndex(r => r.roleId === role.roleId);
+            if (at >= 0) rolePage = Math.floor(at / ROLE_PAGE_SIZE) + 1;
+        }
+        rolePage = Math.min(Math.max(1, rolePage), pages);
+        const start = (rolePage - 1) * ROLE_PAGE_SIZE;
+
+        $('acRoles').innerHTML = found.slice(start, start + ROLE_PAGE_SIZE).map(r =>
             `<button type="button" class="ac-role${role && r.roleId === role.roleId ? ' active' : ''}" data-role="${r.roleId}"
                 ${role && r.roleId === role.roleId ? 'aria-current="true"' : ''}>${esc(r.roleName)}</button>`).join('')
             || '<div class="text-secondary small p-3">No roles found.</div>';
+
+        $('acRolesFoot').classList.toggle('d-none', found.length === 0);
+        $('acRolePageInfo').textContent = found.length
+            ? `${start + 1}–${Math.min(start + ROLE_PAGE_SIZE, found.length)} of ${found.length} roles` : '';
+        window.renderTablePager($('acRolePager'), rolePage, pages, p => {
+            rolePage = p;
+            renderRoles();
+            $('acRoles').scrollTop = 0;
+        }, { compact: true });
     }
 
     function pickRole(id) {
@@ -115,7 +137,7 @@
         role = next;
         access = null;
         showAlert('');
-        renderRoles();
+        renderRoles(true);
         $('acEditor').classList.add('d-none');
         $('acEmpty').classList.remove('d-none');
         $('acEmptyText').textContent = 'Loading...';
@@ -140,6 +162,7 @@
         refresh();
         $('acEmpty').classList.add('d-none');
         $('acEditor').classList.remove('d-none');
+        document.querySelector('.ac-body').scrollTop = 0;
         rememberPlace();
     }
 
@@ -310,7 +333,7 @@
 
     // ── Events ─────────────────────────────────────────────────────────────────
 
-    $('acRoleSearch').addEventListener('input', renderRoles);
+    $('acRoleSearch').addEventListener('input', () => { rolePage = 1; renderRoles(); });
     $('acRoles').addEventListener('click', e => {
         const button = e.target.closest('[data-role]');
         if (button) pickRole(+button.dataset.role);
@@ -318,6 +341,7 @@
 
     all('.ac-tabs [data-tab]').forEach(button => button.addEventListener('shown.bs.tab', () => {
         tab = button.dataset.tab;
+        document.querySelector('.ac-body').scrollTop = 0; // the tabs share one scroll area
         rememberPlace();
         if (access) refreshSave();
     }));

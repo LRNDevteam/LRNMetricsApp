@@ -68,32 +68,32 @@ public sealed class DenialDashboardApiClient : IDenialDashboardApiClient
 
     public async Task<string?> GetCurrentRunIdAsync(int labId, CancellationToken cancellationToken = default)
     {
-        await AuthorizeAsync(cancellationToken);
+        await AuthorizeAsync(cancellationToken, labId);
         var response = await _http.GetFromJsonAsync<CurrentRunResponse>($"api/denial-dashboard/current-run?labId={labId}", cancellationToken);
         return response?.RunId;
     }
 
     public async Task<DenialRunInfoDto> GetRunInfoAsync(int labId, CancellationToken cancellationToken = default)
     {
-        await AuthorizeAsync(cancellationToken);
+        await AuthorizeAsync(cancellationToken, labId);
         return await _http.GetFromJsonAsync<DenialRunInfoDto>($"api/denial-dashboard/run-info?labId={labId}", cancellationToken) ?? new DenialRunInfoDto();
     }
 
     public async Task<IReadOnlyList<DenialRecord>> GetByLabAsync(int labId, CancellationToken cancellationToken = default)
     {
-        await AuthorizeAsync(cancellationToken);
+        await AuthorizeAsync(cancellationToken, labId);
         return await _http.GetFromJsonAsync<List<DenialRecord>>($"api/denial-dashboard/records?labId={labId}", cancellationToken) ?? new List<DenialRecord>();
     }
 
     public async Task<IReadOnlyList<DenialInsightRecord>> GetInsightTableByLabAsync(int labId, CancellationToken cancellationToken = default)
     {
-        await AuthorizeAsync(cancellationToken);
+        await AuthorizeAsync(cancellationToken, labId);
         return await _http.GetFromJsonAsync<List<DenialInsightRecord>>($"api/denial-dashboard/insights?labId={labId}", cancellationToken) ?? new List<DenialInsightRecord>();
     }
 
     public async Task<IReadOnlyList<DenialLineItemRecord>> GetLineItemsByLabAsync(int labId, int page, int pageSize, DenialDashboardFilters filters, CancellationToken cancellationToken = default)
     {
-        await AuthorizeAsync(cancellationToken);
+        await AuthorizeAsync(cancellationToken, labId);
         using var response = await _http.PostAsJsonAsync($"api/denial-dashboard/line-items?labId={labId}&page={page}&pageSize={pageSize}", filters, cancellationToken);
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadFromJsonAsync<List<DenialLineItemRecord>>(cancellationToken: cancellationToken) ?? new List<DenialLineItemRecord>();
@@ -101,7 +101,7 @@ public sealed class DenialDashboardApiClient : IDenialDashboardApiClient
 
     public async Task<int> GetLineItemCountByLabAsync(int labId, DenialDashboardFilters filters, CancellationToken cancellationToken = default)
     {
-        await AuthorizeAsync(cancellationToken);
+        await AuthorizeAsync(cancellationToken, labId);
         using var response = await _http.PostAsJsonAsync($"api/denial-dashboard/line-items/count?labId={labId}", filters, cancellationToken);
         response.EnsureSuccessStatusCode();
         var payload = await response.Content.ReadFromJsonAsync<CountResponse>(cancellationToken: cancellationToken);
@@ -110,7 +110,7 @@ public sealed class DenialDashboardApiClient : IDenialDashboardApiClient
 
     public async Task<IReadOnlyList<DenialLineItemRecord>> GetLineItemsForExportByLabAsync(int labId, DenialDashboardFilters filters, CancellationToken cancellationToken = default)
     {
-        await AuthorizeAsync(cancellationToken);
+        await AuthorizeAsync(cancellationToken, labId);
         using var response = await _http.PostAsJsonAsync($"api/denial-dashboard/line-items/export?labId={labId}", filters, cancellationToken);
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadFromJsonAsync<List<DenialLineItemRecord>>(cancellationToken: cancellationToken) ?? new List<DenialLineItemRecord>();
@@ -118,7 +118,7 @@ public sealed class DenialDashboardApiClient : IDenialDashboardApiClient
 
     public async Task<IReadOnlyList<DenialBreakdownSourceRecord>> GetBreakdownSourceByLabAsync(int labId, DenialDashboardFilters filters, CancellationToken cancellationToken = default)
     {
-        await AuthorizeAsync(cancellationToken);
+        await AuthorizeAsync(cancellationToken, labId);
         using var response = await _http.PostAsJsonAsync($"api/denial-dashboard/breakdown-source?labId={labId}", filters, cancellationToken);
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadFromJsonAsync<List<DenialBreakdownSourceRecord>>(cancellationToken: cancellationToken) ?? new List<DenialBreakdownSourceRecord>();
@@ -126,13 +126,13 @@ public sealed class DenialDashboardApiClient : IDenialDashboardApiClient
 
     public async Task<DenialFilterAutocompleteOptions> GetFilterAutocompleteOptionsAsync(int labId, CancellationToken cancellationToken = default)
     {
-        await AuthorizeAsync(cancellationToken);
+        await AuthorizeAsync(cancellationToken, labId);
         return await _http.GetFromJsonAsync<DenialFilterAutocompleteOptions>($"api/denial-dashboard/autocomplete?labId={labId}", cancellationToken) ?? new DenialFilterAutocompleteOptions();
     }
 
     public async Task<int> AssignReviewerByInsightAsync(int labId, string denialCode, string payerName, string reviewerUserName, string? runId, CancellationToken cancellationToken = default)
     {
-        await AuthorizeAsync(cancellationToken);
+        await AuthorizeAsync(cancellationToken, labId);
         using var response = await _http.PostAsJsonAsync("api/denial-dashboard/assign-insight", new
         {
             labId,
@@ -148,7 +148,7 @@ public sealed class DenialDashboardApiClient : IDenialDashboardApiClient
 
     public async Task<int> UpdateInsightDetailAsync(int labId, string denialCode, string payerName, string? feedbackHtml, string? responsibility, DateTime? discussionDate, string? eta, string? runId, CancellationToken cancellationToken = default)
     {
-        await AuthorizeAsync(cancellationToken);
+        await AuthorizeAsync(cancellationToken, labId);
         using var response = await _http.PostAsJsonAsync("api/denial-dashboard/insight-details", new
         {
             labId,
@@ -167,7 +167,7 @@ public sealed class DenialDashboardApiClient : IDenialDashboardApiClient
 
     public async Task<int> UpdateReviewerTaskAsync(int labId, string taskId, string status, string comments, string reviewerUserName, string? runId, CancellationToken cancellationToken = default)
     {
-        await AuthorizeAsync(cancellationToken);
+        await AuthorizeAsync(cancellationToken, labId);
         using var response = await _http.PostAsJsonAsync("api/denial-dashboard/update-task", new
         {
             labId,
@@ -184,7 +184,7 @@ public sealed class DenialDashboardApiClient : IDenialDashboardApiClient
 
     public async Task<TaskBoardUploadResult> UpdateTaskBoardAsync(int labId, IReadOnlyList<TaskBoardCsvUpdate> updates, CancellationToken cancellationToken = default)
     {
-        await AuthorizeAsync(cancellationToken);
+        await AuthorizeAsync(cancellationToken, labId);
         using var response = await _http.PostAsJsonAsync($"api/denial-dashboard/task-board/update?labId={labId}", updates, cancellationToken);
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadFromJsonAsync<TaskBoardUploadResult>(cancellationToken: cancellationToken) ?? new TaskBoardUploadResult();
@@ -192,14 +192,14 @@ public sealed class DenialDashboardApiClient : IDenialDashboardApiClient
 
     public async Task<IReadOnlyList<DenialDashboardSnapshotInfo>> GetInsightSnapshotsAsync(int labId, bool includeArchived, CancellationToken cancellationToken = default)
     {
-        await AuthorizeAsync(cancellationToken);
+        await AuthorizeAsync(cancellationToken, labId);
         return await _http.GetFromJsonAsync<List<DenialDashboardSnapshotInfo>>(
             $"api/denial-dashboard/snapshots?labId={labId}&includeArchived={includeArchived}", cancellationToken) ?? new List<DenialDashboardSnapshotInfo>();
     }
 
     public async Task<bool> InsightSnapshotPeriodExistsAsync(int labId, string periodType, DateTime periodStart, CancellationToken cancellationToken = default)
     {
-        await AuthorizeAsync(cancellationToken);
+        await AuthorizeAsync(cancellationToken, labId);
         var url = $"api/denial-dashboard/snapshots/period-exists?labId={labId}&periodType={Uri.EscapeDataString(periodType)}&periodStart={periodStart:yyyy-MM-dd}";
         var payload = await _http.GetFromJsonAsync<ExistsResponse>(url, cancellationToken);
         return payload?.Exists ?? false;
@@ -207,7 +207,7 @@ public sealed class DenialDashboardApiClient : IDenialDashboardApiClient
 
     public async Task<DenialDashboardSnapshotInfo?> SaveInsightSnapshotAsync(int labId, string periodType, DateTime periodStart, DateTime periodEnd, string fileName, byte[] content, string? createdBy, CancellationToken cancellationToken = default)
     {
-        await AuthorizeAsync(cancellationToken);
+        await AuthorizeAsync(cancellationToken, labId);
         using var response = await _http.PostAsJsonAsync($"api/denial-dashboard/snapshots?labId={labId}", new
         {
             periodType,
@@ -225,7 +225,7 @@ public sealed class DenialDashboardApiClient : IDenialDashboardApiClient
 
     public async Task<(string FileName, byte[] Content)?> DownloadInsightSnapshotAsync(int labId, long snapshotId, CancellationToken cancellationToken = default)
     {
-        await AuthorizeAsync(cancellationToken);
+        await AuthorizeAsync(cancellationToken, labId);
         using var response = await _http.GetAsync($"api/denial-dashboard/snapshots/{snapshotId}/download?labId={labId}", cancellationToken);
         if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
         response.EnsureSuccessStatusCode();
@@ -242,7 +242,7 @@ public sealed class DenialDashboardApiClient : IDenialDashboardApiClient
         public bool Exists { get; set; }
     }
 
-    private async Task AuthorizeAsync(CancellationToken cancellationToken)
+    private async Task AuthorizeAsync(CancellationToken cancellationToken, int? labId = null)
     {
         EnsureBaseAddressConfigured();
 
@@ -257,9 +257,10 @@ public sealed class DenialDashboardApiClient : IDenialDashboardApiClient
         {
             // No request at all: a background job (DenialDashboardSnapshotScheduler). Without a token every call
             // was rejected with 401, so it gets a short-lived service token instead. A web request from someone
-            // not signed in still sends none.
+            // not signed in still sends none. The token names only the lab this call is for, so the Reports API's
+            // lab check admits it for that lab and no other.
             _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
-                _jwtIssuer.CreateBackgroundServiceToken("lrn-denial-dashboard-scheduler"));
+                _jwtIssuer.CreateBackgroundServiceToken("lrn-denial-dashboard-scheduler", labId));
         }
     }
 

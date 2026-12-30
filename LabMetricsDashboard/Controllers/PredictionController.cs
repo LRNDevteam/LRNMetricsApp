@@ -509,6 +509,10 @@ public class PredictionController : Controller
         var labConfig = !string.IsNullOrEmpty(selectedLab) && _labSettings.Labs.TryGetValue(selectedLab, out var cfg)
             ? cfg : null;
 
+        // Replaced by Cash Forecast for this lab: old links and bookmarks open the new page.
+        if (labConfig?.ForecastingSummaryRetired == true)
+            return RedirectToAction("Index", "CashForecast", new { lab = selectedLab });
+
         // Forecasting page availability is controlled only by EnableForcast.
         if (labConfig?.EnableForcast != true)
         {
@@ -1022,6 +1026,9 @@ public class PredictionController : Controller
         var availableLabs = _labSettings.Labs.Keys.OrderBy(x => x).ToList();
         var selectedLab   = LabSelectionHelper.Resolve(HttpContext, lab, availableLabs);
         var labConfig     = !string.IsNullOrEmpty(selectedLab) && _labSettings.Labs.TryGetValue(selectedLab, out var cfg) ? cfg : null;
+
+        if (labConfig?.ForecastingSummaryRetired == true)
+            return RedirectToAction("Index", "CashForecast", new { lab = selectedLab });
 
         if (labConfig?.EnableForcast != true)
         {

@@ -7,7 +7,10 @@
 /* Roles */
 .ac-roles { position: sticky; top: 1rem; overflow: hidden; }
 .ac-roles-head { padding: .85rem; border-bottom: 1px solid var(--ac-line); }
-.ac-role-list { max-height: calc(100vh - 14rem); overflow-y: auto; padding: .4rem; }
+/* Same fixed-height area as the editor body: steady minimum, scrolls vertically past the maximum. */
+.ac-role-list { min-height: 360px; max-height: max(360px, calc(100vh - 20rem)); overflow-y: auto; overflow-x: hidden; padding: .4rem; }
+.ac-roles-foot { display: flex; flex-direction: column; align-items: center; gap: .35rem; padding: .55rem .5rem; border-top: 1px solid var(--ac-line); }
+.ac-roles-foot .pagination { flex-wrap: wrap; justify-content: center; }
 .ac-role { display: block; width: 100%; border: 0; background: none; text-align: left; padding: .5rem .7rem; border-radius: .5rem; font-size: .9rem; overflow-wrap: anywhere; }
 .ac-role:hover { background: var(--ac-soft); }
 .ac-role.active { background: var(--ac-blue); color: #fff; font-weight: 600; }
@@ -27,14 +30,19 @@
 .ac-dot { display: none; width: .5rem; height: .5rem; border-radius: 50%; background: #e08a00; }
 .ac-dirty > .ac-dot { display: inline-block; }
 
-.ac-body { padding: 1rem 1.25rem; min-height: 22rem; }
+/* The tab body scrolls inside a fixed-height area (never sideways), so the tabs above and the
+   save bar below always stay in view. */
+.ac-body { padding: 1rem 1.25rem; min-height: 360px; max-height: max(360px, calc(100vh - 22rem)); overflow-y: auto; overflow-x: hidden; }
 .ac-tools { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; margin-bottom: 1rem; }
+/* Menu Mapping: Find a menu / Select all / Clear all stay at the top while the menus scroll. */
+#acMenus > .ac-tools { position: sticky; top: -1rem; z-index: 3; background: #fff; margin: -1rem 0 1rem; padding: 1rem 0 .5rem; border-bottom: 1px solid var(--ac-line); }
 .ac-tools input[type="search"] { width: 230px; }
 
 /* Menu Mapping */
 .ac-menu-grid { columns: 260px; column-gap: 1rem; }
 .ac-menu { break-inside: avoid; border: 1px solid var(--ac-line); border-radius: .6rem; margin-bottom: 1rem; overflow: hidden; }
 .ac-menu label { display: flex; align-items: center; gap: .55rem; cursor: pointer; flex: 1 1 auto; min-width: 0; }
+.ac-menu label span { min-width: 0; overflow-wrap: anywhere; }
 .ac-menu .form-check-input { margin: 0; flex: 0 0 auto; cursor: pointer; }
 .ac-menu-head { display: flex; align-items: center; gap: .5rem; background: var(--ac-soft); padding: .55rem .75rem; font-weight: 600; }
 .ac-menu-item { display: flex; padding: .4rem .75rem .4rem 1.5rem; font-size: .9rem; border-top: 1px solid #eef2f7; }
@@ -44,8 +52,11 @@
 /* Other Screen Access and Report Visibility */
 .ac-group { border: 1px solid var(--ac-line); border-radius: .6rem; margin-bottom: 1rem; overflow: hidden; }
 .ac-group-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem; background: var(--ac-soft); padding: .55rem .9rem; font-weight: 600; }
-.ac-row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .55rem .9rem; border-top: 1px solid #eef2f7; }
-.ac-row > div:first-child { min-width: 0; }
+/* A long name wraps; when the row is too narrow the Default / Enabled / Disabled buttons drop
+   under the name (right-aligned) instead of pushing past the card edge. */
+.ac-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .4rem 1rem; padding: .55rem .9rem; border-top: 1px solid #eef2f7; }
+.ac-row > div:first-child { min-width: 0; flex: 1 1 14rem; overflow-wrap: anywhere; }
+.ac-row > :last-child:not(:first-child) { margin-left: auto; }
 .ac-row .ac-hint, .ac-group-note { font-size: .8rem; color: var(--ac-muted); font-weight: 400; }
 .ac-row.ac-off { opacity: .45; }
 .ac-row .form-switch .form-check-input { width: 2.6em; height: 1.35em; margin: 0; cursor: pointer; }
@@ -72,7 +83,10 @@
 @media (max-width: 991.98px) {
     .ac-layout { grid-template-columns: minmax(0, 1fr); }
     .ac-roles { position: static; }
-    .ac-role-list { max-height: 12rem; }
+    .ac-role-list { min-height: 0; max-height: 12rem; }
+    /* Stacked layout on small screens: let the page scroll instead of a nested area. */
+    .ac-body { max-height: none; overflow-y: visible; }
+    #acMenus > .ac-tools { position: static; margin: 0 0 1rem; padding: 0; border-bottom: 0; }
 }
 
 @media (max-width: 575.98px) {

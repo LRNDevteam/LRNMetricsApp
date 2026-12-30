@@ -115,6 +115,21 @@ public sealed class LabCsvConfig
     public bool EnableForcast { get; init; } = false;
 
     /// <summary>
+    /// Enables the Cash Forecast &amp; Performance page (the 13-week insurance cash forecast that will
+    /// replace Forecasting Summary). Its mapping lives in <c>LRNMaster.dbo.CashForecastLabConfig</c>.
+    /// Defaults to false.
+    /// </summary>
+    public bool EnableCashForecast { get; init; } = false;
+
+    /// <summary>
+    /// True when Cash Forecast has replaced Forecasting Summary for this lab: <see cref="EnableForcast"/> switched off
+    /// while <see cref="EnableCashForecast"/> is on. The old page then leaves the menu and its links open Cash Forecast.
+    /// Switching EnableForcast back on restores the old page.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool ForecastingSummaryRetired => EnableCashForecast && !EnableForcast;
+
+    /// <summary>
     /// Enables the Clinic Summary page under Analytics menu.
     /// Defaults to true for backward compatibility.
     /// </summary>

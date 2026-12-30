@@ -30,6 +30,10 @@
                 <input type="search" class="form-control form-control-sm" id="acRoleSearch" placeholder="Find a role" autocomplete="off" />
             </div>
             <div class="ac-role-list" id="acRoles"><div class="text-secondary small p-3">Loading...</div></div>
+            <div class="ac-roles-foot d-none" id="acRolesFoot">
+                <small class="text-secondary" id="acRolePageInfo"></small>
+                <nav aria-label="Role pages" id="acRolePager"></nav>
+            </div>
         </aside>
 
         <section class="ac-card ac-main">
@@ -122,5 +126,6 @@
 @Html.AntiForgeryToken()
 
 @section Scripts {
+    <script nonce='@Context.Items["CspNonce"]' src="~/js/table-pager.js" asp-append-version="true"></script>
     <script nonce='@Context.Items["CspNonce"]' src="~/js/access-control.js" asp-append-version="true"></script>
 }

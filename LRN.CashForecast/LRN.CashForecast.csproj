@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Insurance cash forecast and performance model: a C# port of the reference engine cf_engine.py
+       (docs/Forecasting_Summary/Cash_Forecast_Developer_Package). No database, UI or package dependencies:
+       the dashboard, ReportWorker and the golden tests all call the same code. When this port and
+       cf_engine.py disagree, cf_engine.py wins. -->
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>LRN.CashForecast</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="LRN.CashForecast.Tests" />
+  </ItemGroup>
+
+</Project>

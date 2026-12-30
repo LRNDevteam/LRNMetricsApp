@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.0" />
+    <PackageReference Include="xunit" Version="2.5.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.5.3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\LRN.CashForecast\LRN.CashForecast.csproj" />
+  </ItemGroup>
+
+  <!-- Golden data from the developer package (fictional Sample Lab). Linked, not copied, so the package stays
+       the single source; any implementation must reproduce expected_output_sample.json. -->
+  <ItemGroup>
+    <None Include="..\..\docs\Forecasting_Summary\Cash_Forecast_Developer_Package\sample_claims.csv" Link="Golden\sample_claims.csv" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\docs\Forecasting_Summary\Cash_Forecast_Developer_Package\sample_lines.csv" Link="Golden\sample_lines.csv" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\docs\Forecasting_Summary\Cash_Forecast_Developer_Package\client_config_example.json" Link="Golden\client_config_example.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\docs\Forecasting_Summary\Cash_Forecast_Developer_Package\expected_output_sample.json" Link="Golden\expected_output_sample.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

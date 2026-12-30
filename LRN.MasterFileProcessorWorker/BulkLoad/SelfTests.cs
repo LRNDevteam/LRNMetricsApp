@@ -67,6 +67,8 @@ public static partial class SelfTests
         VariantXClaimProvidersAreDistinct();
         AnalyzePathologyBillDatesModifiersAndIcd();
         CoreBioDenialAndIcdSources();
+        CoreBioDecember9Layout();
+        SavedMappingsReachTheSchemaFile();
         TexasDiagnosticDenialIcdAndDateSources();
         PncHeadersReachTheirColumns();
         WeekFolderFilesAreFoundInSubfolders();
@@ -2387,6 +2389,107 @@ public static partial class SelfTests
         }
     }
 
+    /// <summary>
+    /// CoreBio, layout of the 12.09.2026 - 12.15.2026 file: every header of both sheets, in order. The
+    /// payer is "Charge Primary Payer Name" (line), the CPT list "CPTs", and the only denial column
+    /// "Denial Code". Both sheets must pass the required-column check and load the renamed columns.
+    /// </summary>
+    private static void CoreBioDecember9Layout()
+    {
+        const string lineHeaders = "Charge Claim ID|UID|T/F|Charge Primary Payer Name|Claim Ordering Provider ID|Claim Reference #|Panel Name|Patient Full Name|Patient Birthday|Claim Primary Member ID|Charge Patient ID|Charge From Date|Charge To Date|Charge Entered Date|Charge First Bill Date|Charge Last Bill Date|Charge CPT Code|Charge Units|CPT Units|CPTMOD|CPTs|Charge Modifier List|Charge Diagnosis Pointer List|Claim ICD List|Charge Primary Payer Type|Facility Name|Referring Full Name|Denial Date|Denial Code|Deposit Date|Posted Date|Charge Amount|Charge Total Payments|Charge Insurance Payments|Charge Patient Payments|Charge Total Adjustments|Charge Insurance Adjustments|Charge Patient Adjustments|Charge Balance Due Pat|Total Insurance Balance|Charge Balance Due Ins|Charge Balance At Collections|Charge Balance Due Other|Payment %";
+        const string claimHeaders = "Charge Claim ID|Claim Primary Payer Name|Claim Reference #|Incorrect Ref #|Panel Name|Claim Ordering Provider ID|Panel Names|Patient Full Name|Patient Birthday|Claim Primary Member ID|Charge Patient ID|Charge From Date|Charge To Date|Aging DOS|Charge Entered Date|Charge First Bill Date|Charge Last Bill Date|Billed Week|CPTs|Charge Modifier List|Charge Diagnosis Pointer List|Claim ICD List|Charge Primary Payer Type|Facility Name|LIS Facility Name|Referring Full Name|Denial Date|Denial Code|Deposit Date|Posted Date|Posted Week|Charge Amount|Charge Total Payments|Charge Insurance Payments|Charge Patient Payments|Charge Total Adjustments|Charge Insurance Adjustments|Charge Patient Adjustments|Charge Balance Due Pat|Total Insurance Balance|Charge Balance Due Ins|Charge Balance At Collections|Charge Balance Due Other|Payment %|Bill Status|Fully Paid #|Fully Paid $|Adjudicated #|Adjudicated $|30 Bucket #|30 Bucket $|60 Bucket #|60 Bucket $|Claim Status";
+
+        var schemas = Path.Combine(AppContext.BaseDirectory, "Schemas");
+        var folder = TempFolder();
+        try
+        {
+            var loader = new LRN.MasterFileProcessorWorker.ExcelValidation.JsonColumnSchemaLoader();
+            static string Norm(string s) => new(s.ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
+
+            foreach (var (level, headerLine, wanted) in new[]
+            {
+                ("LineLevel", lineHeaders, new Dictionary<string, string>
+                {
+                    ["PayerName_Raw"] = "Charge Primary Payer Name", ["DenialCode"] = "Denial Code", ["Line Level Denial Code"] = "Denial Code",
+                    ["Claim Level Combination"] = "CPTs", ["CPTCode"] = "Charge CPT Code", ["PayerType"] = "Charge Primary Payer Type",
+                }),
+                ("ClaimLevel", claimHeaders, new Dictionary<string, string>
+                {
+                    ["PayerName_Raw"] = "Claim Primary Payer Name", ["DenialCode"] = "Denial Code",
+                    ["Claim Level Combination"] = "CPTs", ["CPT Code X Units X Modifier Orginal"] = "CPTs", ["PayerType"] = "Charge Primary Payer Type",
+                    ["Adjucticated #"] = "Adjudicated #", ["Adjucticated $"] = "Adjudicated $", ["Fully Paid #"] = "Fully Paid #", ["Fully Paid $"] = "Fully Paid $",
+                    ["30 Bucket #"] = "30 Bucket #", ["30 Bucket $"] = "30 Bucket $",
+                }),
+            })
+            {
+                var headers = headerLine.Split('|');
+                var labSchema = loader.LoadFromFile(Path.Combine(schemas, $"CoreBio_{level}.schema.json"));
+
+                var present = headers.Select(Norm).ToHashSet();
+                var missing = labSchema.Columns.Where(c => c.Required && !c.Aliases.Prepend(c.Name).Any(h => present.Contains(Norm(h)))).Select(c => c.Name).ToList();
+                Check($"CoreBio 12.09 {level}: no required column is missing", missing.Count == 0, string.Join(", ", missing));
+
+                // Each cell holds its own header, so an output value names the column it was read from.
+                var source = Path.Combine(folder, level + "_src.csv");
+                var output = Path.Combine(folder, level + "_out.csv");
+                File.WriteAllText(source, string.Join(",", headers) + "\r\n" + string.Join(",", headers) + "\r\n");
+                StandardCsvExporter.Generate(source, 1, output, loader.LoadFromFile(Path.Combine(schemas, $"{level}.schema.json")),
+                    28, "CoreBio", "src.csv", DateTime.Now, labSchema, appendUnmappedSourceColumns: true);
+
+                var lines = File.ReadAllLines(output);
+                var outHeaders = SplitCsv(lines[0]);
+                var values = SplitCsv(lines[1]);
+                foreach (var (column, from) in wanted)
+                {
+                    var i = Array.FindIndex(outHeaders, h => h.Equals(column, StringComparison.OrdinalIgnoreCase));
+                    var actual = i < 0 ? "<no column>" : values[i];
+                    Check($"CoreBio 12.09 {level}: {column} is read from '{from}'", actual == from, actual);
+                }
+            }
+        }
+        finally
+        {
+            TryDelete(folder);
+        }
+    }
+
+    /// <summary>Lab Mapping Manager versions reach the schema file; a file edited by hand is never replaced.</summary>
+    private static void SavedMappingsReachTheSchemaFile()
+    {
+        const string v1 = """{"Columns":[{"Name":"Payer","Required":true}]}""";
+        const string v2 = """{"Columns":[{"Name":"Payer","Required":true,"Aliases":["Payer's Name"]}]}""";
+        const string byHand = """{"Columns":[{"Name":"Payer","Required":true},{"Name":"Added by hand"}]}""";
+        var now = new DateTime(2026, 12, 21, 9, 30, 0);
+        var folder = TempFolder();
+        try
+        {
+            var path = Path.Combine(folder, "Lab_ClaimLevel.schema.json");
+            LRN.MasterFileProcessorWorker.Database.LabMappingSyncResult Sync(string active, params string[] others) =>
+                LRN.MasterFileProcessorWorker.Database.LabMappingFileSync.Apply("ClaimLevel", path, 2, active, others, now);
+
+            File.WriteAllText(path, v1);
+            var updated = Sync(v2, v1);
+            Check("Mapping sync: a saved version replaces the file", updated.Outcome == LRN.MasterFileProcessorWorker.Database.LabMappingSyncOutcome.Updated
+                && File.ReadAllText(path).Contains("Payer's Name"), updated.ToString());
+            Check("Mapping sync: the replaced file is archived with the date and time",
+                updated.ArchivedTo == Path.Combine(folder, "Archive", "Lab_ClaimLevel.schema_20261221_093000000.json") && File.ReadAllText(updated.ArchivedTo) == v1, updated.ArchivedTo ?? "");
+            Check("Mapping sync: a file that already matches is left alone",
+                Sync(v2, v1).Outcome == LRN.MasterFileProcessorWorker.Database.LabMappingSyncOutcome.UpToDate, "");
+
+            File.WriteAllText(path, byHand);
+            Check("Mapping sync: a file edited by hand is not replaced",
+                Sync(v2, v1).Outcome == LRN.MasterFileProcessorWorker.Database.LabMappingSyncOutcome.FileChangedByHand && File.ReadAllText(path) == byHand, "");
+
+            File.WriteAllText(path, v1);
+            Check("Mapping sync: a mapping that could never pass validation is not applied",
+                Sync("""{"Columns":[{"Name":"[Claim ICD List] {ICDCode}","Required":true}]}""", v1).Outcome == LRN.MasterFileProcessorWorker.Database.LabMappingSyncOutcome.InvalidMapping
+                && File.ReadAllText(path) == v1, "");
+        }
+        finally
+        {
+            TryDelete(folder);
+        }
+    }
     /// <summary>
     /// The week-folder search, against an in-memory folder tree. A file directly in the week folder
     /// must win exactly as before subfolders were searched; a subfolder is only used when the week

@@ -9,7 +9,7 @@ namespace LabMetricsDashboard.Services.ReportSnapshots;
 /// </summary>
 public interface IReportSnapshotFileStore
 {
-    /// <summary>The whole file in memory (snapshot files are a few MB); throws when it is missing.</summary>
+    /// <summary>The whole file in memory, up to <c>MasterDataSnapshot:MaxReadMB</c> (default 200 MB); throws when it is missing or larger.</summary>
     Task<byte[]> ReadAsync(string snapshotPath, CancellationToken ct);
 }
 
@@ -21,8 +21,15 @@ public interface IReportSnapshotFileStore
 /// </summary>
 public sealed class ReportSnapshotFileStore : IReportSnapshotFileStore
 {
-    /// <summary>Larger files are refused rather than loaded into the web server's memory.</summary>
+    /// <summary>
+    /// Default limit: larger files are refused rather than loaded into the web server's memory. A host that
+    /// must read the big weekly files (LRN.SnapshotGenerator: a large lab's LINELEVEL.parquet) raises it with
+    /// <c>MasterDataSnapshot:MaxReadMB</c>.
+    /// </summary>
     public const long MaxFileBytes = 200L * 1024 * 1024;
+
+    /// <summary>A file is read into one byte array, which .NET caps just under 2 GB.</summary>
+    private const long HardMaxFileBytes = 2000L * 1024 * 1024;
 
     private readonly IConfiguration _configuration;
     private readonly Lazy<BlobContainerClient?> _container;
@@ -31,6 +38,16 @@ public sealed class ReportSnapshotFileStore : IReportSnapshotFileStore
     {
         _configuration = configuration;
         _container = new Lazy<BlobContainerClient?>(CreateContainer, LazyThreadSafetyMode.ExecutionAndPublication);
+    }
+
+    /// <summary>The read limit in bytes: <c>MasterDataSnapshot:MaxReadMB</c>, else 200 MB; never over ~2 GB.</summary>
+    public long MaxReadBytes
+    {
+        get
+        {
+            var mb = Section.GetValue<long?>("MaxReadMB");
+            return mb is > 0 ? Math.Min(mb.Value * 1024 * 1024, HardMaxFileBytes) : MaxFileBytes;
+        }
     }
 
     private IConfigurationSection Section => _configuration.GetSection("MasterDataSnapshot");
@@ -43,21 +60,31 @@ public sealed class ReportSnapshotFileStore : IReportSnapshotFileStore
         if (string.IsNullOrWhiteSpace(snapshotPath))
             throw new ArgumentException("No snapshot path.", nameof(snapshotPath));
 
+        var max = MaxReadBytes;
         if (IsLocalFolder)
         {
             var file = ResolveLocal(snapshotPath);
-            if (new FileInfo(file).Length > MaxFileBytes)
-                throw new InvalidOperationException($"{snapshotPath} is larger than {MaxFileBytes / 1024 / 1024} MB.");
+            if (new FileInfo(file).Length > max)
+                throw TooLarge(snapshotPath, max);
             return await File.ReadAllBytesAsync(file, ct);
         }
 
         var blob = _container.Value!.GetBlobClient(snapshotPath);
         var properties = await blob.GetPropertiesAsync(cancellationToken: ct);
-        if (properties.Value.ContentLength > MaxFileBytes)
-            throw new InvalidOperationException($"{snapshotPath} is larger than {MaxFileBytes / 1024 / 1024} MB.");
-        var content = await blob.DownloadContentAsync(ct);
-        return content.Value.Content.ToArray();
+        var length = properties.Value.ContentLength;
+        if (length > max)
+            throw TooLarge(snapshotPath, max);
+
+        // Download straight into one array of the blob's size: DownloadContentAsync + ToArray would hold
+        // the file twice, which matters for the big LINELEVEL files.
+        var buffer = new byte[length];
+        using (var target = new MemoryStream(buffer, writable: true))
+            await blob.DownloadToAsync(target, ct);
+        return buffer;
     }
+
+    private static InvalidOperationException TooLarge(string snapshotPath, long max) =>
+        new($"{snapshotPath} is larger than {max / 1024 / 1024} MB (MasterDataSnapshot:MaxReadMB).");
 
     private BlobContainerClient? CreateContainer()
     {

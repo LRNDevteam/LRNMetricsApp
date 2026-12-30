@@ -31,11 +31,22 @@ public sealed class SnapshotWorkflowTracker
     public async Task WriteAsync(string runId, int labId, string labName, string? weekFolder, bool failed,
         int files, IReadOnlyList<string> reportCodes, string lastEvent, CancellationToken ct)
     {
-        // Disabled (TrackerReportName empty), or the run log has no RunId to attach to.
-        if (_reportName.Length == 0 || string.IsNullOrWhiteSpace(_masterConnectionString) || string.IsNullOrWhiteSpace(runId)) return;
-
         var remarks = (reportCodes.Count > 0 ? $"Snapshots: {string.Join(", ", reportCodes)}. " : "No report snapshot yet. ")
                       + $"Last: {lastEvent}";
+        await WriteStatusAsync(_reportName, runId, labId, labName, weekFolder, failed, files, remarks, ct);
+    }
+
+    /// <summary>
+    /// A tracker row under any report name of this service (the weekly Cash Forecast workbook writes "Cash Forecast").
+    /// Empty <paramref name="reportName"/> = switched off. Never throws but on cancellation.
+    /// </summary>
+    public async Task WriteStatusAsync(string reportName, string runId, int labId, string labName, string? weekFolder, bool failed,
+        long rowCount, string remarks, CancellationToken ct)
+    {
+        reportName = reportName?.Trim() ?? "";
+        // Disabled (report name empty), or the run log has no RunId to attach to.
+        if (reportName.Length == 0 || string.IsNullOrWhiteSpace(_masterConnectionString) || string.IsNullOrWhiteSpace(runId)) return;
+
         try
         {
             await using var conn = new SqlConnection(_masterConnectionString);
@@ -45,9 +56,9 @@ public sealed class SnapshotWorkflowTracker
                 CommandTimeout = 60
             };
             cmd.Parameters.Add("@RunId", SqlDbType.VarChar, 30).Value = runId;
-            cmd.Parameters.Add("@ReportName", SqlDbType.VarChar, 200).Value = _reportName;
+            cmd.Parameters.Add("@ReportName", SqlDbType.VarChar, 200).Value = reportName;
             cmd.Parameters.Add("@Status", SqlDbType.VarChar, 50).Value = failed ? "Failed" : "Success";
-            cmd.Parameters.Add("@RowCount", SqlDbType.BigInt).Value = files;
+            cmd.Parameters.Add("@RowCount", SqlDbType.BigInt).Value = rowCount;
             cmd.Parameters.Add("@StartedOn", SqlDbType.DateTime2).Value = DBNull.Value;
             cmd.Parameters.Add("@CompletedOn", SqlDbType.DateTime2).Value = DateTime.Now;
             cmd.Parameters.Add("@Remarks", SqlDbType.NVarChar, -1).Value = remarks;
@@ -61,7 +72,7 @@ public sealed class SnapshotWorkflowTracker
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             _logger.LogWarning(ex, "ReportsWorkflowTracker '{Report}' row could not be written for run {RunId} (lab {LabId}). " +
-                "Is '{Report}' an active row of dbo.ReportTypeMaster?", _reportName, runId, labId, _reportName);
+                "Is '{Report}' an active row of dbo.ReportTypeMaster?", reportName, runId, labId, reportName);
         }
     }
 }

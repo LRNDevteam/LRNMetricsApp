@@ -73,6 +73,8 @@
       <ReferenceOutputAssembly>true</ReferenceOutputAssembly>
     </ProjectReference>
     <ProjectReference Include="..\LRN.ReportQueue.Shared\LRN.ReportQueue.Shared.csproj" />
+    <!-- Cash Forecast & Performance engine (C# port of the reference cf_engine.py; no package dependencies). -->
+    <ProjectReference Include="..\LRN.CashForecast\LRN.CashForecast.csproj" />
   </ItemGroup>
 
   <ItemGroup>

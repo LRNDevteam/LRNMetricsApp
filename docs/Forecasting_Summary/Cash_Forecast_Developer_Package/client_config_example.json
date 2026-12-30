@@ -1,0 +1,25 @@
+{
+  "client": "Sample Lab (fictional)",
+  "as_of": "2026-11-27",
+  "status_map": {
+    "No Response": "OPEN",
+    "Open balance": "OPEN",
+    "Fully Paid": "PAID",
+    "Partially Paid": "PARTIAL_PAID",
+    "Denied - Closed": "ADJUSTED",
+    "Pt Resp": "PATIENT_RESP"
+  },
+  "work_status_map": {
+    "Denied - appeal in progress": "DENIAL_WORKING",
+    "Denied - no auth": "HARD_DENIAL",
+    "Deductible": "PATIENT_RESP",
+    "Hold - credentialing": "ON_HOLD",
+    "Paid - not posted": "PAID_NOT_POSTED"
+  },
+  "payer_type_map": {
+    "self pay": "self_pay",
+    "client bill - ordering clinic": "client_bill"
+  },
+  "payer_alias": {},
+  "params": {}
+}

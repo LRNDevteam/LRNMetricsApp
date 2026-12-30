@@ -1,0 +1,193 @@
+@model LabMetricsDashboard.Models.CashForecastConfigViewModel
+@using System.Text.Json
+@{
+    ViewData["Title"] = "Cash Forecast Mapping";
+    var stored = Model.Stored;
+}
+
+<div class="d-flex justify-content-between align-items-start mb-3 flex-wrap gap-2">
+    <div>
+        <h4 class="mb-0"><i class="bi bi-sliders"></i> Cash Forecast Mapping</h4>
+        <small class="text-muted">
+            How each lab's claim statuses, AR Workbench queues, payer types, denial codes and panels feed the 13-week cash forecast.
+            Map every value until the unmapped count is 0, check the test forecast, then mark the mapping ready.
+        </small>
+    </div>
+    <form method="get" asp-action="Index" class="d-flex gap-2 align-items-center" id="cf-lab-form">
+        <label for="cf-lab" class="small fw-bold mb-0">Lab</label>
+        <select id="cf-lab" name="lab" class="form-select form-select-sm" style="min-width:220px">
+            @foreach (var l in Model.Labs)
+            {
+                <option value="@l" selected="@(l == Model.Lab)">@l</option>
+            }
+        </select>
+        @if (Model.Lab is not null)
+        {
+            <a class="btn btn-outline-secondary btn-sm text-nowrap" asp-controller="CashForecast" asp-action="Index" asp-route-lab="@Model.Lab"
+               title="The forecast page for this lab. Before the lab is switched on, only full admins can open it (as a preview).">
+                <i class="bi bi-cash-coin"></i> Open forecast page
+            </a>
+        }
+    </form>
+</div>
+
+@if (Model.SetupError is not null)
+{
+    <div class="alert alert-warning">@Model.SetupError</div>
+}
+else if (Model.Lab is null)
+{
+    <div class="alert alert-info">No lab has a database connection configured.</div>
+}
+else
+{
+    @Html.AntiForgeryToken()
+    <div id="cf-root"
+         data-lab="@Model.Lab"
+         data-version="@(stored?.Version.ToString() ?? "")"
+         data-enabled="@((stored?.IsEnabled ?? false) ? "true" : "false")"
+         data-review-url="@Url.Action("Review")"
+         data-save-url="@Url.Action("Save")"
+         data-version-url="@Url.Action("Version")"
+         data-index-url="@Url.Action("Index", new { lab = Model.Lab })">
+
+        <div id="cf-alerts"></div>
+
+        <div class="card shadow-sm mb-3">
+            <div class="card-body py-2">
+                <div class="row g-2 align-items-center">
+                    <div class="col-auto small">
+                        @if (stored is null)
+                        {
+                            <span class="badge bg-secondary">Not saved yet</span>
+                        }
+                        else
+                        {
+                            <span class="badge bg-primary">Version @stored.Version</span>
+                            <span class="text-muted">saved @stored.UpdatedOn.ToLocalTime().ToString("MM/dd/yyyy hh:mm tt")@(string.IsNullOrWhiteSpace(stored.UpdatedBy) ? "" : $" by {stored.UpdatedBy}")</span>
+                        }
+                        <span class="ms-2 badge @(Model.LabFlagEnabled ? "bg-success" : "bg-light text-dark border")"
+                              title="EnableCashForecast in the lab's JSON config file: shows the forecast page for this lab.">
+                            Page @(Model.LabFlagEnabled ? "on" : "off") for this lab
+                        </span>
+                    </div>
+                    <div class="col-auto ms-auto d-flex gap-2 flex-wrap">
+                        <button type="button" class="btn btn-outline-primary btn-sm" id="cf-read"><i class="bi bi-database-check"></i> Check lab data</button>
+                        <button type="button" class="btn btn-outline-secondary btn-sm" id="cf-refresh" title="Read the lab database again instead of using the copy read in the last 30 minutes"><i class="bi bi-arrow-clockwise"></i> Re-read database</button>
+                        <button type="button" class="btn btn-outline-success btn-sm" id="cf-suggest" disabled><i class="bi bi-magic"></i> Fill suggestions</button>
+                        @if (stored is not null)
+                        {
+                            <a class="btn btn-outline-secondary btn-sm" asp-action="Download" asp-route-lab="@Model.Lab"><i class="bi bi-download"></i> JSON</a>
+                        }
+                        <button type="button" class="btn btn-primary btn-sm" id="cf-save"><i class="bi bi-save"></i> Save</button>
+                    </div>
+                </div>
+                <div class="row g-2 align-items-end mt-1">
+                    <div class="col-md-3">
+                        <label class="form-label small mb-0" for="cf-client">Display name</label>
+                        <input type="text" class="form-control form-control-sm" id="cf-client" maxlength="200" />
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label small mb-0" for="cf-asof">As-of date <span class="text-muted">(blank = latest date in the data)</span></label>
+                        <input type="date" class="form-control form-control-sm" id="cf-asof" />
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label small mb-0" for="cf-expected">Expected amount</label>
+                        <select class="form-select form-select-sm" id="cf-expected" title="Most frequent paid amount per CPT for the claim's payer and panel (falls back to payer + CPT, CPT, then the fee schedule), or the fee schedule only">
+                            <option value="historical_mode">Most frequent paid amount</option>
+                            <option value="fee_schedule">Fee schedule × units</option>
+                            <option value="payer_group_mode">Payer group + CPT (shared payer groups)</option>
+                            <option value="group_panel_mode">Forecast payer group + panel + CPT (reporting team)</option>
+                        </select>
+                    </div>
+                    <div class="col-md-1">
+                        <label class="form-label small mb-0" for="cf-mode-min" title="Paid lines a payer + panel + CPT needs before its most frequent amount is used">Min. paid lines</label>
+                        <input type="number" min="1" step="1" class="form-control form-control-sm" id="cf-mode-min" placeholder="5" />
+                    </div>
+                    <div class="col-md-3">
+                        <div class="form-check mt-3">
+                            <input class="form-check-input" type="checkbox" id="cf-enabled" />
+                            <label class="form-check-label small" for="cf-enabled">
+                                <strong>Mapping ready</strong>: the forecast may use this lab's mapping. Tick it once the unmapped count is 0 and the test forecast looks right.
+                            </label>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div id="cf-summary" class="mb-3">
+            <div class="text-muted small">Press <strong>Check lab data</strong> to read the lab's claims (this can take a minute for a large lab; the rows are then kept for 30 minutes).</div>
+        </div>
+
+        <ul class="nav nav-tabs small" role="tablist" id="cf-tabs">
+            <li class="nav-item"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#cf-tab-status_map" type="button">Claim status <span class="badge bg-warning text-dark d-none" data-count="status_map"></span></button></li>
+            <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#cf-tab-work_status_map" type="button">AR Workbench queues <span class="badge bg-warning text-dark d-none" data-count="work_status_map"></span></button></li>
+            <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#cf-tab-payer_type_map" type="button">Payer type <span class="badge bg-warning text-dark d-none" data-count="payer_type_map"></span></button></li>
+            <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#cf-tab-denial_code_work_status" type="button">Denial codes <span class="badge bg-secondary d-none" data-count="denial_code_work_status"></span></button></li>
+            <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#cf-tab-test_category_map" type="button">Test category <span class="badge bg-secondary d-none" data-count="test_category_map"></span></button></li>
+            <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#cf-tab-payer_alias" type="button">Payer renames</button></li>
+            <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#cf-tab-params" type="button">Parameters</button></li>
+            <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#cf-tab-history" type="button">History</button></li>
+        </ul>
+        <div class="tab-content border border-top-0 bg-white p-2 mb-4">
+            @foreach (var key in new[] { "status_map", "work_status_map", "payer_type_map", "denial_code_work_status", "test_category_map", "payer_alias" })
+            {
+                <div class="tab-pane fade @(key == "status_map" ? "show active" : "")" id="cf-tab-@key" role="tabpanel">
+                    <div class="cf-section" data-section="@key"><div class="text-muted small p-2">Check the lab data to list the values found.</div></div>
+                </div>
+            }
+            <div class="tab-pane fade" id="cf-tab-params" role="tabpanel">
+                <div class="small text-muted mb-2">Blank = the default. Overrides apply to this lab's forecast; the forecast page can still try other values as a what-if.</div>
+                <table class="table table-sm table-bordered align-middle mb-0" id="cf-params">
+                    <thead class="table-light"><tr><th style="width:220px">Parameter</th><th style="width:130px" class="text-end">Default</th><th style="width:170px">Override</th><th>What it controls</th></tr></thead>
+                    <tbody></tbody>
+                </table>
+            </div>
+            <div class="tab-pane fade" id="cf-tab-history" role="tabpanel">
+                @if (Model.History.Count == 0)
+                {
+                    <div class="text-muted small p-2">No saved versions yet.</div>
+                }
+                else
+                {
+                    <table class="table table-sm table-bordered align-middle mb-0">
+                        <thead class="table-light"><tr><th style="width:90px">Version</th><th style="width:90px">Action</th><th style="width:90px">Ready</th><th style="width:190px">Saved</th><th>By</th><th style="width:150px"></th></tr></thead>
+                        <tbody>
+                            @foreach (var h in Model.History)
+                            {
+                                <tr>
+                                    <td>@h.Version</td>
+                                    <td>@h.Action</td>
+                                    <td>@(h.IsEnabled ? "Yes" : "No")</td>
+                                    <td>@h.ChangedOn.ToLocalTime().ToString("MM/dd/yyyy hh:mm tt")</td>
+                                    <td>@h.ChangedBy</td>
+                                    <td>
+                                        @if (h.Version != stored?.Version)
+                                        {
+                                            <button type="button" class="btn btn-link btn-sm p-0" data-load-version="@h.Version">Load into editor</button>
+                                        }
+                                        else { <span class="text-muted small">current</span> }
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                }
+            </div>
+        </div>
+    </div>
+
+    <script type="application/json" id="cf-config">@Html.Raw(Model.ConfigJson)</script>
+    <script type="application/json" id="cf-param-info">@Html.Raw(JsonSerializer.Serialize(Model.Parameters, new JsonSerializerOptions(JsonSerializerDefaults.Web)))</script>
+}
+
+@section Scripts {
+    <script nonce="@Context.Items["CspNonce"]">
+        document.getElementById('cf-lab')?.addEventListener('change', function () { this.form.submit(); });
+    </script>
+    @if (Model.Lab is not null && Model.SetupError is null)
+    {
+        <script src="~/js/cash-forecast-config.js" asp-append-version="true" nonce="@Context.Items["CspNonce"]"></script>
+    }
+}

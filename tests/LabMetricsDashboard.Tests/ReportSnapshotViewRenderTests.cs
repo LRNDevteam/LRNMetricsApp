@@ -398,13 +398,14 @@ public sealed class ReportSnapshotViewRenderTests
 
     internal static async Task<string> RenderAsync(string viewPath, object model, ReportSnapshotViewContext? context,
         Action<ViewDataDictionary>? setup = null, bool mainPage = true, string controller = "ReportSnapshotViewer",
-        IReportAccessService? reportAccess = null)
+        IReportAccessService? reportAccess = null, LabSettings? labs = null)
     {
         var app = App.Value;
         using var scope = app.Services.CreateScope();
         IServiceProvider services = scope.ServiceProvider;
         // Report Visibility is off unless a test supplies it (the app registers it; this harness does not).
-        if (reportAccess is not null) services = new WithReportAccess(services, reportAccess);
+        if (reportAccess is not null) services = new WithService(services, typeof(IReportAccessService), reportAccess);
+        if (labs is not null) services = new WithService(services, typeof(LabSettings), labs);
 
         var http = new DefaultHttpContext { RequestServices = services, User = new ClaimsPrincipal(new ClaimsIdentity()) };
         http.Items["CspNonce"] = "test-nonce";
@@ -442,10 +443,10 @@ public sealed class ReportSnapshotViewRenderTests
         return Path.Combine(dir?.FullName ?? throw new DirectoryNotFoundException("LabMetricsDashboard not found."), "LabMetricsDashboard");
     }
 
-    private sealed class WithReportAccess(IServiceProvider inner, IReportAccessService access) : IServiceProvider
+    private sealed class WithService(IServiceProvider inner, Type type, object instance) : IServiceProvider
     {
         public object? GetService(Type serviceType) =>
-            serviceType == typeof(IReportAccessService) ? access : inner.GetService(serviceType);
+            serviceType == type ? instance : inner.GetService(serviceType);
     }
 
     private sealed class NoMenu : IMenuService

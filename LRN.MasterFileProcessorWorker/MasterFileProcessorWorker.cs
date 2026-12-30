@@ -50,6 +50,7 @@ public sealed class MasterFileProcessorWorker : BackgroundService
 	private readonly LRN.MasterFileProcessorWorker.Snapshots.MasterDataSnapshotService _masterDataSnapshot;
 	private readonly TempFileJanitor _tempFiles;
 	private readonly LRN.MasterFileProcessorWorker.Database.LabActivationReader _labActivation;
+	private readonly LRN.MasterFileProcessorWorker.Database.LabMappingFileSync _mappingSync;
 
 	private ColumnSchema? _commonLineSchema;
 	private ColumnSchema? _commonClaimSchema;
@@ -81,8 +82,10 @@ public sealed class MasterFileProcessorWorker : BackgroundService
 		LRN.MasterFileProcessorWorker.ArWorkbench.ArWorkbenchSyncService arWorkbenchSync,
 		LRN.MasterFileProcessorWorker.Snapshots.MasterDataSnapshotService masterDataSnapshot,
 		TempFileJanitor tempFiles,
-		LRN.MasterFileProcessorWorker.Database.LabActivationReader labActivation)
+		LRN.MasterFileProcessorWorker.Database.LabActivationReader labActivation,
+		LRN.MasterFileProcessorWorker.Database.LabMappingFileSync mappingSync)
 	{
+		_mappingSync = mappingSync;
 		_labActivation = labActivation;
 		_logger = logger;
 		_fileLog = fileLog;
@@ -444,6 +447,10 @@ public sealed class MasterFileProcessorWorker : BackgroundService
 				TotalErrors = 0,
 				TotalWarnings = 0
 			};
+
+			// Before anything reads the lab's schemas. An upload is read with the standard template instead.
+			if (!fromUpload)
+				await SyncLabMappingFilesAsync(lab, ct);
 
 			SharePointDownloader.SelectedFile? selected = null;
 
@@ -4388,8 +4395,59 @@ message: $"imported; ModeMedian='{modeMedianOutPath}'; {outputUploadResult.Summa
 		}
 	}
 
-	private static string ResolvePath(string path)
+	/// <summary>
+	/// Applies mapping changes saved in LRN Metrics (Admin &gt; Lab Mapping Manager) to the lab's own
+	/// schema files. A problem is logged and the run goes on with the files as they are.
+	/// </summary>
+	private async Task SyncLabMappingFilesAsync(LabFileMap lab, CancellationToken ct)
 	{
+		// Only the lab's own files: a lab without one uses the shared schema, which no lab may change.
+		var files = new (string SchemaType, string? Path)[]
+			{
+				("ClaimLevel", lab.ClaimLevelSchemaJsonPath),
+				("LineLevel", lab.LineLevelSchemaJsonPath),
+				("LIS", GetLabConfigValue(lab, "LIMSSchemaJsonPath"))
+			}
+			.Where(f => !string.IsNullOrWhiteSpace(f.Path))
+			.Select(f => (f.SchemaType, ResolvePath(f.Path!)))
+			.ToList();
+
+		try
+		{
+			foreach (var r in await _mappingSync.SyncAsync(lab.LabId, files, ct))
+			{
+				var file = Path.GetFileName(r.FilePath);
+				var what = $"Lab {lab.LabId}: {r.SchemaType} mapping version {r.VersionNo}";
+				switch (r.Outcome)
+				{
+					case LRN.MasterFileProcessorWorker.Database.LabMappingSyncOutcome.UpToDate:
+						break;
+					case LRN.MasterFileProcessorWorker.Database.LabMappingSyncOutcome.Updated:
+						_logger.LogInformation("{What} applied to {File}; previous file kept as {Archive}.", what, file, r.ArchivedTo);
+						_fileLog.Info($"{what} applied to {file}; previous file kept as {r.ArchivedTo}.");
+						break;
+					default:
+						var reason = r.Outcome switch
+						{
+							LRN.MasterFileProcessorWorker.Database.LabMappingSyncOutcome.FileChangedByHand =>
+								"the file was edited by hand and matches no saved version, so it was not replaced",
+							LRN.MasterFileProcessorWorker.Database.LabMappingSyncOutcome.FileMissing => "the file does not exist",
+							_ => r.Detail
+						};
+						_logger.LogWarning("{What} NOT applied to {File}: {Reason}.", what, file, reason);
+						_fileLog.Warn($"{what} NOT applied to {file}: {reason}.");
+						break;
+				}
+			}
+		}
+		catch (Exception ex) when (ex is not OperationCanceledException)
+		{
+			_logger.LogWarning(ex, "Lab {LabId}: saved mapping changes could not be checked; using the schema files as they are.", lab.LabId);
+			_fileLog.Warn($"Lab {lab.LabId}: saved mapping changes could not be checked; using the schema files as they are. {ex.Message}");
+		}
+	}
+
+	private static string ResolvePath(string path)	{
 		if (string.IsNullOrWhiteSpace(path)) return path;
 		if (Path.IsPathRooted(path)) return path;
 

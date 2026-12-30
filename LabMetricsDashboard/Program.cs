@@ -665,6 +665,21 @@ builder.Services.AddScoped<IMasterProcessorRerunRepository, SqlMasterProcessorRe
 builder.Services.AddScoped<IDenialCategoryMasterRepository, SqlDenialCategoryMasterRepository>();
 // Master Values > Fees Schedule Import (LRNMaster.dbo.FeeSchedule): the AR Workbench's Revenue Expectation rates.
 builder.Services.AddScoped<IFeeScheduleRepository, SqlFeeScheduleRepository>();
+// Cash Forecast & Performance: per-lab mapping and parameter overrides (LRNMaster.dbo.CashForecastLabConfig).
+builder.Services.AddScoped<LabMetricsDashboard.Services.CashForecast.ICashForecastConfigRepository,
+                           LabMetricsDashboard.Services.CashForecast.SqlCashForecastConfigRepository>();
+// Cash Forecast & Performance: reads a lab's ClaimLevelData / LineLevelData / ARWB_Claim and prices lines (read-only).
+builder.Services.AddScoped<LabMetricsDashboard.Services.CashForecast.ICashForecastSourceRepository,
+                           LabMetricsDashboard.Services.CashForecast.SqlCashForecastSourceRepository>();
+// ...and keeps each lab's rows in memory for 30 minutes so mapping edits and what-ifs do not re-read the lab.
+builder.Services.AddSingleton<LabMetricsDashboard.Services.CashForecast.ICashForecastSourceCache,
+                              LabMetricsDashboard.Services.CashForecast.CashForecastSourceCache>();
+// ...the forecast page's service: standardised lab + forecast runs cached by as-of and what-if parameters.
+builder.Services.AddScoped<LabMetricsDashboard.Services.CashForecast.ICashForecastService,
+                           LabMetricsDashboard.Services.CashForecast.CashForecastService>();
+// ...and the weekly workbooks LRN.SnapshotGenerator stores with each week's snapshot run (read-only, Part 13).
+builder.Services.AddScoped<LabMetricsDashboard.Services.CashForecast.ICashForecastWeeklyWorkbooks,
+                           LabMetricsDashboard.Services.CashForecast.CashForecastWeeklyWorkbooks>();
 // Admin > Lab Mapping Manager: the Excel headers each lab's master files are read with (LRNMaster.dbo.LabMapping*).
 builder.Services.AddScoped<LabMetricsDashboard.Services.LabMapping.ILabMappingRepository,
     LabMetricsDashboard.Services.LabMapping.SqlLabMappingRepository>();

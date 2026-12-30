@@ -51,26 +51,64 @@
         border-radius: 10px;
         min-height: 42px;
     }
+    /* Fits the width (no horizontal scroll): fixed column widths, long text wraps.
+       A minimum height keeps the panel steady; past the maximum it scrolls vertically
+       under a sticky header. */
     .users-table-wrap {
         background: #fff;
         border: 1px solid #cbd5e1;
         border-radius: 12px;
-        overflow: hidden;
+        overflow-x: hidden;
+        overflow-y: auto;
+        min-height: 360px;
+        max-height: max(360px, calc(100vh - 400px));
     }
     .users-table {
         margin-bottom: 0;
-        border-collapse: collapse;
+        border-collapse: separate;
+        border-spacing: 0;
+        width: 100%;
+        table-layout: fixed;
     }
     .users-table thead th {
         background: #0f2942;
         color: #fff;
-        border: 1px solid #27445f;
-        font-size: .82rem;
+        border-right: 1px solid #27445f;
+        font-size: .78rem;
         letter-spacing: .02em;
         text-transform: uppercase;
-        white-space: nowrap;
-        padding: .55rem .65rem;
+        padding: .55rem .6rem;
+        position: sticky;
+        top: 0;
+        z-index: 2;
+        vertical-align: middle;
     }
+    .users-table tbody td {
+        white-space: normal !important;
+        overflow-wrap: anywhere;
+        word-break: normal;
+    }
+    .users-table .badge {
+        white-space: normal;
+        text-align: left;
+        line-height: 1.25;
+        max-width: 100%;
+    }
+    .users-table td:last-child .btn-group {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+    }
+    .users-table td:last-child .btn-group > .btn {
+        border-radius: 8px !important;
+        margin-left: 0 !important;
+        width: 30px;
+        height: 30px;
+    }
+    .users-empty { color: #64748b; text-align: center; padding: 2rem 1rem; }
+    .users-table-footer { gap: 8px; }
+    .users-table-footer .form-select { width: auto; min-height: 0; }
+    .users-table-footer .pagination { margin-bottom: 0; }
     .users-table thead th button {
         width: 100%;
         border: 0;
@@ -87,9 +125,12 @@
     }
     .users-table tbody td {
         vertical-align: middle;
-        border: 1px solid #d7dee8;
-        padding: .45rem .65rem;
+        border-right: 1px solid #d7dee8;
+        border-bottom: 1px solid #d7dee8;
+        padding: .45rem .6rem;
     }
+    .users-table tbody td:last-child,
+    .users-table thead th:last-child { border-right: 0; }
     .users-table tbody tr:hover {
         background: #eef6ff;
     }
@@ -252,8 +293,19 @@
     <small class="text-muted ms-2" id="userKindHint">Username and password sign-in.</small>
 </div>
 
-<div class="users-table-wrap table-responsive">
+<div class="users-table-wrap" id="usersTableWrap">
     <table class="table table-sm table-striped users-table" id="usersTable" data-layout="kinds">
+        <colgroup>
+            <col style="width:18%" />
+            <col style="width:11%" />
+            <col style="width:18%" />
+            <col style="width:9%" />
+            <col style="width:16%" />
+            <col style="width:72px" />
+            <col style="width:72px" />
+            <col style="width:11%" />
+            <col style="width:118px" />
+        </colgroup>
         <thead>
             <tr>
                 <th><button type="button" data-sort-column="0">UserName <i class="bi bi-arrow-down-up sort-icon"></i></button></th>
@@ -292,7 +344,7 @@
                         }
                     </td>
                     <td>@u.FirstName @u.LastName</td>
-                    <td class="text-truncate" style="max-width:180px">@u.Email</td>
+                    <td>@u.Email</td>
                     <td>@u.Mobile</td>
                     <td>
                         @if (Model.UserRolesMap != null && Model.UserRolesMap.TryGetValue(u.LabUserID, out var displayRoles))
@@ -345,6 +397,20 @@
             }
         </tbody>
     </table>
+    <div class="users-empty d-none" id="usersEmpty">No users match the filters.</div>
+</div>
+<div class="d-flex flex-wrap align-items-center mt-2 users-table-footer">
+    <small class="text-muted" id="usersSummary"></small>
+    <div class="ms-auto d-flex flex-wrap align-items-center users-table-footer">
+        <label class="small text-muted mb-0" for="usersPageSize">Rows per page</label>
+        <select class="form-select form-select-sm" id="usersPageSize">
+            <option value="10">10</option>
+            <option value="25" selected>25</option>
+            <option value="50">50</option>
+            <option value="100">100</option>
+        </select>
+        <nav aria-label="Users pages" id="usersPager"></nav>
+    </div>
 </div>
 </div>
 
@@ -394,8 +460,19 @@
     </div>
 
     <div id="emailError" class="alert alert-danger d-none"></div>
-    <div class="users-table-wrap table-responsive">
+    <div class="users-table-wrap" id="emailTableWrap">
         <table class="table table-sm table-striped users-table">
+            <colgroup>
+                <col style="width:12%" />
+                <col style="width:14%" />
+                <col style="width:17%" />
+                <col style="width:17%" />
+                <col style="width:10%" />
+                <col style="width:10%" />
+                <col style="width:10%" />
+                <col style="width:10%" />
+                <col style="width:58px" />
+            </colgroup>
             <thead>
                 <tr>
                     <th>Sent</th><th>User</th><th>Roles</th><th>To</th><th>Application</th><th>Type</th><th>Status</th><th>Sent By</th><th></th>
@@ -406,12 +483,18 @@
             </tbody>
         </table>
     </div>
-    <div class="d-flex align-items-center gap-2 mt-2">
+    <div class="d-flex flex-wrap align-items-center mt-2 users-table-footer">
         <small class="text-muted" id="emailSummary"></small>
         <a class="small ms-2" asp-action="EmailLog"><i class="bi bi-box-arrow-up-right me-1"></i>Open the full Email Log (all mail types)</a>
-        <div class="ms-auto btn-group">
-            <button class="btn btn-sm btn-outline-secondary" type="button" id="emailPrev"><i class="bi bi-chevron-left"></i> Newer</button>
-            <button class="btn btn-sm btn-outline-secondary" type="button" id="emailNext">Older <i class="bi bi-chevron-right"></i></button>
+        <div class="ms-auto d-flex flex-wrap align-items-center users-table-footer">
+            <label class="small text-muted mb-0" for="emailPageSize">Rows per page</label>
+            <select class="form-select form-select-sm" id="emailPageSize">
+                <option value="10">10</option>
+                <option value="25" selected>25</option>
+                <option value="50">50</option>
+                <option value="100">100</option>
+            </select>
+            <nav aria-label="Sent email pages" id="emailPager"></nav>
         </div>
     </div>
 </div>
@@ -438,6 +521,7 @@
   </div>
 </div>
 
+<script nonce='@Context.Items["CspNonce"]' src="~/js/table-pager.js" asp-append-version="true"></script>
 <script nonce='@Context.Items["CspNonce"]'>
 document.addEventListener('DOMContentLoaded', function () {
     const freeText = document.getElementById('userFreeTextFilter');
@@ -478,8 +562,44 @@ document.addEventListener('DOMContentLoaded', function () {
         prepareRows();
         currentSort = { column: -1, direction: 1 };
         defaultOrder();
-        window.applyUserFilters();
+        window.applyUserFilters(true);   // stay on the current page after create / remove / link
     };
+
+    // Paging: applyUserFilters marks matching rows (data-match); this shows one page of them.
+    let userPage = 1;
+    let userPageSize = 25;
+    const pageSizeSelect = document.getElementById('usersPageSize');
+    if (pageSizeSelect) {
+        pageSizeSelect.addEventListener('change', function () {
+            userPageSize = Number(pageSizeSelect.value) || 25;
+            userPage = 1;
+            paginateUsers();
+        });
+    }
+
+    function paginateUsers() {
+        const all = Array.from(tbody.querySelectorAll('tr'));
+        const matched = all.filter(function (r) { return r.getAttribute('data-match') === '1'; });
+        const pages = Math.max(1, Math.ceil(matched.length / userPageSize));
+        if (userPage > pages) userPage = pages;
+        const start = (userPage - 1) * userPageSize;
+        const visible = new Set(matched.slice(start, start + userPageSize));
+        all.forEach(function (r) { r.classList.toggle('d-none', !visible.has(r)); });
+
+        const empty = document.getElementById('usersEmpty');
+        if (empty) empty.classList.toggle('d-none', matched.length > 0);
+        const summary = document.getElementById('usersSummary');
+        if (summary) {
+            summary.textContent = matched.length === 0 ? ''
+                : 'Showing ' + (start + 1) + '–' + Math.min(start + userPageSize, matched.length) + ' of ' + matched.length + ' users';
+        }
+        window.renderTablePager(document.getElementById('usersPager'), userPage, pages, function (p) {
+            userPage = p;
+            paginateUsers();
+        });
+        const wrap = document.getElementById('usersTableWrap');
+        if (wrap) wrap.scrollTop = 0;
+    }
 
     // System Users (username + password) / Azure AD Users (Sign in with Microsoft).
     let userKind = 'local';
@@ -525,7 +645,8 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     });
 
-    window.applyUserFilters = function () {
+    window.applyUserFilters = function (keepPage) {
+        if (keepPage !== true) userPage = 1;
         const q = normalize(freeText && freeText.value);
         const selectedRole = normalize(role && role.value);
         const selectedLab = normalize(lab && lab.value);
@@ -538,8 +659,9 @@ document.addEventListener('DOMContentLoaded', function () {
             const matchesText = !q || text.indexOf(q) >= 0;
             const matchesRole = !selectedRole || roles.indexOf(selectedRole) >= 0;
             const matchesLab = !selectedLab || labs.indexOf(selectedLab) >= 0;
-            row.classList.toggle('d-none', !(matchesKind && matchesText && matchesRole && matchesLab));
+            row.setAttribute('data-match', (matchesKind && matchesText && matchesRole && matchesLab) ? '1' : '0');
         });
+        paginateUsers();
     };
 
     [freeText, role, lab].forEach(function (el) {
@@ -575,6 +697,8 @@ document.addEventListener('DOMContentLoaded', function () {
                 return av.localeCompare(bv, undefined, { numeric: true }) * currentSort.direction;
             });
             rows.forEach(function (row) { tbody.appendChild(row); });
+            userPage = 1;
+            paginateUsers();
         });
     });
 
@@ -592,8 +716,7 @@ document.addEventListener('DOMContentLoaded', function () {
     });
 
     const BASE = '@Url.Content("~/Admin")';
-    const PAGE_SIZE = 50;
-    const state = { page: 1, total: 0, loaded: false, timer: null };
+    const state = { page: 1, pageSize: 25, total: 0, loaded: false, timer: null };
     const el = (id) => document.getElementById(id);
     const rows = el('emailRows');
 
@@ -616,7 +739,7 @@ document.addEventListener('DOMContentLoaded', function () {
     async function load() {
         showError('');
         rows.innerHTML = '<tr><td colspan="9" class="text-muted text-center py-4"><span class="spinner-border spinner-border-sm me-2"></span>Loading…</td></tr>';
-        const qs = new URLSearchParams({ page: state.page, pageSize: PAGE_SIZE });
+        const qs = new URLSearchParams({ page: state.page, pageSize: state.pageSize });
         // User emails only here; Admin > Email Log shows every mail type.
         qs.append('emailType', 'UserInvitation');
         qs.append('emailType', 'UserInvitationResend');
@@ -635,6 +758,7 @@ document.addEventListener('DOMContentLoaded', function () {
             if (data.installed === false) {
                 rows.innerHTML = '<tr><td colspan="9" class="text-muted text-center py-4">The email log is not set up yet. Run Database/LRN.ReportsApi/UserMail_Setup.sql on LRNMaster.</td></tr>';
                 el('emailSummary').textContent = '';
+                el('emailPager').innerHTML = '';
                 return;
             }
             render(data.rows || []);
@@ -657,26 +781,26 @@ document.addEventListener('DOMContentLoaded', function () {
                 const TYPES = { UserInvitation: 'Invitation', UserInvitationResend: 'Invitation (resent)', DenialWorkflowSupport: 'Denial Workflow support', DenialWorkflowNotification: 'Denial Workflow notification', PayerMasterNotification: 'Payer Master notification' };
                 const type = TYPES[m.emailType] || esc(m.emailType);
                 return '<tr>'
-                    + '<td class="text-nowrap">' + esc(when(m.createdUtc)) + '</td>'
+                    + '<td>' + esc(when(m.createdUtc)) + '</td>'
                     + '<td>' + user + '</td>'
-                    + '<td>' + (m.roles ? m.roles.split(', ').map(function (r) { return '<span class="badge user-badge user-badge-role me-1">' + esc(r) + '</span>'; }).join('') : '—') + '</td>'
-                    + '<td class="text-truncate" style="max-width:200px" title="' + esc(m.toAddress) + '">' + esc(m.toAddress) + '</td>'
-                    + '<td class="text-nowrap">' + esc(m.application) + '</td>'
-                    + '<td class="text-nowrap">' + type + '</td>'
+                    + '<td>' + (m.roles ? m.roles.split(', ').map(function (r) { return '<span class="badge user-badge user-badge-role me-1 mb-1">' + esc(r) + '</span>'; }).join('') : '—') + '</td>'
+                    + '<td>' + esc(m.toAddress) + '</td>'
+                    + '<td>' + esc(m.application) + '</td>'
+                    + '<td>' + type + '</td>'
                     + '<td>' + status + '</td>'
                     + '<td class="small">' + esc(m.sentBy || '') + '</td>'
                     + '<td><button type="button" class="btn btn-sm btn-outline-secondary user-action-btn" data-email-id="' + m.emailLogId + '" title="View email" aria-label="View email"><i class="bi bi-eye"></i></button></td>'
                     + '</tr>';
             }).join('');
         }
-        const from = state.total === 0 ? 0 : (state.page - 1) * PAGE_SIZE + 1;
-        const to = Math.min(state.page * PAGE_SIZE, state.total);
-        el('emailSummary').textContent = state.total === 0 ? '' : from + '–' + to + ' of ' + state.total.toLocaleString() + ' emails';
-        el('emailPrev').disabled = state.page <= 1;
-        el('emailNext').disabled = to >= state.total;
-        const oldest = el('emailOrder').value === 'oldest';
-        el('emailPrev').innerHTML = '<i class="bi bi-chevron-left"></i> ' + (oldest ? 'Older' : 'Newer');
-        el('emailNext').innerHTML = (oldest ? 'Newer' : 'Older') + ' <i class="bi bi-chevron-right"></i>';
+        const from = state.total === 0 ? 0 : (state.page - 1) * state.pageSize + 1;
+        const to = Math.min(state.page * state.pageSize, state.total);
+        el('emailSummary').textContent = state.total === 0 ? '' : 'Showing ' + from + '–' + to + ' of ' + state.total.toLocaleString() + ' emails';
+        window.renderTablePager(el('emailPager'), state.page, Math.ceil(state.total / state.pageSize), function (p) {
+            state.page = p;
+            load();
+        });
+        el('emailTableWrap').scrollTop = 0;
     }
 
     function reload() { state.page = 1; load(); }
@@ -686,8 +810,7 @@ document.addEventListener('DOMContentLoaded', function () {
     ['emailRole', 'emailStatus', 'emailApp', 'emailOrder'].forEach(function (id) { el(id).addEventListener('change', reload); });
     el('emailSearch').addEventListener('input', function () { clearTimeout(state.timer); state.timer = setTimeout(reload, 350); });
     el('emailRefresh').addEventListener('click', load);
-    el('emailPrev').addEventListener('click', function () { if (state.page > 1) { state.page--; load(); } });
-    el('emailNext').addEventListener('click', function () { state.page++; load(); });
+    el('emailPageSize').addEventListener('change', function () { state.pageSize = Number(this.value) || 25; reload(); });
 
     rows.addEventListener('click', async function (e) {
         const btn = e.target.closest('[data-email-id]');

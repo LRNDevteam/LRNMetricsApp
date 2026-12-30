@@ -2,6 +2,20 @@
     ViewData["Title"] = "Menu Master";
 }
 
+<style>
+    /* Fits the width (no horizontal scroll): fixed column widths, long text wraps.
+       Minimum height keeps the panel steady; past the maximum it scrolls vertically under a sticky header. */
+    .mm-table-wrap { background: #fff; border: 1px solid #dee2e6; border-radius: 10px; overflow-x: hidden; overflow-y: auto; min-height: 360px; max-height: max(360px, calc(100vh - 380px)); }
+    .mm-table { width: 100%; table-layout: fixed; margin-bottom: 0; border-collapse: separate; border-spacing: 0; }
+    .mm-table thead th { position: sticky; top: 0; z-index: 2; box-shadow: inset 0 -1px 0 #dee2e6; vertical-align: middle; }
+    .mm-table tbody td { white-space: normal; overflow-wrap: anywhere; }
+    .mm-table code { white-space: normal; overflow-wrap: anywhere; }
+    .mm-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+    .mm-actions .btn { width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; padding: 0; }
+    .mm-footer { gap: 8px; }
+    .mm-footer .form-select { width: auto; }
+</style>
+
 <div class="container-fluid py-3">
     <div class="d-flex justify-content-between align-items-center mb-1">
         <h3 class="fw-bold mb-0">Menu Master</h3>
@@ -38,24 +52,47 @@
         </div>
     </div>
 
-    <div class="table-responsive">
-        <table class="table table-hover align-middle" id="tblMenus">
+    <div class="mm-table-wrap" id="mmTableWrap">
+        <table class="table table-hover align-middle mm-table" id="tblMenus">
+            <colgroup>
+                <col style="width:70px" />
+                <col style="width:56px" />
+                <col style="width:25%" />
+                <col style="width:25%" />
+                <col style="width:13%" />
+                <col style="width:13%" />
+                <col style="width:11%" />
+                <col style="width:130px" />
+            </colgroup>
             <thead class="table-light">
                 <tr>
-                    <th style="width:70px">Order</th>
-                    <th style="width:60px">Icon</th>
+                    <th>Order</th>
+                    <th>Icon</th>
                     <th>Menu Name</th>
                     <th>Controller / Action</th>
                     <th>Active From</th>
                     <th>Active To</th>
                     <th>Status</th>
-                    <th style="width:150px">Actions</th>
+                    <th>Actions</th>
                 </tr>
             </thead>
             <tbody>
                 <tr><td colspan="8" class="text-center text-secondary py-4">Loading menus…</td></tr>
             </tbody>
         </table>
+    </div>
+    <div class="d-flex flex-wrap align-items-center mt-2 mm-footer">
+        <small class="text-secondary" id="mmSummary"></small>
+        <div class="ms-auto d-flex flex-wrap align-items-center mm-footer">
+            <label class="small text-secondary mb-0" for="mmPageSize">Rows per page</label>
+            <select class="form-select form-select-sm" id="mmPageSize">
+                <option value="10">10</option>
+                <option value="25" selected>25</option>
+                <option value="50">50</option>
+                <option value="100">100</option>
+            </select>
+            <nav aria-label="Menu pages" id="mmPager"></nav>
+        </div>
     </div>
 </div>
 
@@ -153,6 +190,7 @@
 @Html.AntiForgeryToken()
 
 @section Scripts {
+<script nonce='@Context.Items["CspNonce"]' src="~/js/table-pager.js" asp-append-version="true"></script>
 <script nonce='@Context.Items["CspNonce"]'>
 (function () {
     'use strict';
@@ -255,7 +293,7 @@
         }
         allItems = await resp.json();
         fillParentFilters();
-        renderGrid();
+        renderGrid(true);   // stay on the current page after a save / enable / disable / delete
     }
 
     function fillParentFilters() {
@@ -301,29 +339,58 @@
             '<td>' + (fmtDate(item.activeFrom) || '—') + '</td>' +
             '<td>' + (fmtDate(item.activeTo) || '—') + '</td>' +
             '<td><span class="badge ' + STATUS_BADGE[status] + '">' + status + '</span></td>' +
-            '<td>' +
-                '<button class="btn btn-sm btn-outline-primary" data-act="edit" data-id="' + item.menuItemId + '" title="Edit"><i class="bi bi-pencil"></i></button> ' +
-                toggleBtn + ' ' +
-                '<button class="btn btn-sm btn-outline-danger" data-act="delete" data-id="' + item.menuItemId + '" title="Delete"><i class="bi bi-trash"></i></button>' +
-            '</td>' +
+            '<td><div class="mm-actions">' +
+                '<button class="btn btn-sm btn-outline-primary" data-act="edit" data-id="' + item.menuItemId + '" title="Edit" aria-label="Edit ' + escapeHtml(item.menuName) + '"><i class="bi bi-pencil"></i></button>' +
+                toggleBtn +
+                '<button class="btn btn-sm btn-outline-danger" data-act="delete" data-id="' + item.menuItemId + '" title="Delete" aria-label="Delete ' + escapeHtml(item.menuName) + '"><i class="bi bi-trash"></i></button>' +
+            '</div></td>' +
         '</tr>';
     }
 
-    function renderGrid() {
+    // Paging keeps each top-level menu on the same page as its submenus: a page takes whole groups
+    // until it reaches the rows-per-page limit (a group bigger than that gets a page of its own).
+    let gridPage = 1;
+    let gridPageSize = 25;
+
+    function renderGrid(keepPage) {
+        if (keepPage !== true) gridPage = 1;
         const tbody = document.querySelector('#tblMenus tbody');
         const parents = allItems.filter(i => !i.parentMenuItemId)
             .sort((a, b) => a.menuOrder - b.menuOrder || a.menuName.localeCompare(b.menuName));
-        let html = '';
+        const groups = [];   // each: array of row html strings
         for (const parent of parents) {
             const children = allItems.filter(i => i.parentMenuItemId === parent.menuItemId)
                 .sort((a, b) => a.menuOrder - b.menuOrder || a.menuName.localeCompare(b.menuName));
             const visibleChildren = children.filter(matchesFilters);
             const parentVisible = matchesFilters(parent);
             if (!parentVisible && visibleChildren.length === 0) continue;
-            if (parentVisible) html += rowHtml(parent, false);
-            for (const child of visibleChildren) html += rowHtml(child, true);
+            const rows = [];
+            if (parentVisible) rows.push(rowHtml(parent, false));
+            for (const child of visibleChildren) rows.push(rowHtml(child, true));
+            groups.push(rows);
         }
-        tbody.innerHTML = html || '<tr><td colspan="8" class="text-center text-secondary py-4">No menus match the filters.</td></tr>';
+
+        const pages = [];
+        let current = [];
+        for (const rows of groups) {
+            if (current.length && current.length + rows.length > gridPageSize) { pages.push(current); current = []; }
+            current = current.concat(rows);
+        }
+        if (current.length) pages.push(current);
+
+        const total = pages.reduce((n, p) => n + p.length, 0);
+        gridPage = Math.min(Math.max(1, gridPage), Math.max(1, pages.length));
+        const pageRows = pages[gridPage - 1] || [];
+        const first = pages.slice(0, gridPage - 1).reduce((n, p) => n + p.length, 0);
+
+        tbody.innerHTML = pageRows.join('') || '<tr><td colspan="8" class="text-center text-secondary py-4">No menus match the filters.</td></tr>';
+        document.getElementById('mmSummary').textContent = total
+            ? 'Showing ' + (first + 1) + '–' + (first + pageRows.length) + ' of ' + total + ' menus' : '';
+        window.renderTablePager(document.getElementById('mmPager'), gridPage, pages.length, p => {
+            gridPage = p;
+            renderGrid(true);
+        });
+        document.getElementById('mmTableWrap').scrollTop = 0;
     }
 
     // ── modal ────────────────────────────────────────────────────────────
@@ -425,6 +492,10 @@
 
         ['fltSearch', 'fltParent', 'fltStatus'].forEach(id =>
             document.getElementById(id).addEventListener('input', renderGrid));
+        document.getElementById('mmPageSize').addEventListener('change', e => {
+            gridPageSize = Number(e.target.value) || 25;
+            renderGrid();
+        });
 
         document.querySelector('#tblMenus tbody').addEventListener('click', async e => {
             const btn = e.target.closest('button[data-act]');

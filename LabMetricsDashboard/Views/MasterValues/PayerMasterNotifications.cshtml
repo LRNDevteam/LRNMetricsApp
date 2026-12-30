@@ -8,6 +8,10 @@
     .mv-title h2 { margin: 0; font-size: 1.45rem; font-weight: 800; color: #162033; }
     .mv-title small { color: #64748b; font-weight: 600; }
     .mv-card { background: #fff; border: 1px solid #d9e2ef; border-radius: 8px; box-shadow: 0 6px 18px rgba(15, 23, 42, .06); }
+    /* Minimum height keeps the list steady; past the maximum it scrolls vertically inside the card. */
+    .notif-scroll { min-height: 360px; max-height: max(360px, calc(100vh - 300px)); overflow-y: auto; overflow-x: hidden; }
+    .notif-item > div:last-child { min-width: 0; overflow-wrap: anywhere; }
+    .notif-foot .pagination { margin: 0; }
     .notif-item { display: flex; gap: 12px; padding: 14px 16px; border-bottom: 1px solid #EEF1F4; }
     .notif-item:last-child { border-bottom: none; }
     .notif-icon { width: 34px; height: 34px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 15px; flex-shrink: 0; color: #fff; }
@@ -30,24 +34,22 @@
     </div>
 
     <div class="mv-card">
-        <div id="notifList"><div class="mv-empty"><span class="spinner-border spinner-border-sm"></span> Loading notifications...</div></div>
+        <div id="notifList" class="notif-scroll"><div class="mv-empty"><span class="spinner-border spinner-border-sm"></span> Loading notifications...</div></div>
         <div class="notif-foot" id="notifFoot" style="display:none;">
             <small id="notifPageInfo"></small>
-            <div class="d-flex align-items-center gap-2">
-                <label class="mb-0" style="font-size:.72rem;color:#64748b;font-weight:700;">Per page</label>
+            <div class="d-flex align-items-center gap-2 flex-wrap">
+                <label class="mb-0" for="notifPageSize" style="font-size:.72rem;color:#64748b;font-weight:700;">Rows per page</label>
                 <select class="form-select form-select-sm" id="notifPageSize" style="width:auto;">
                     <option>10</option><option>25</option><option>50</option>
                 </select>
-                <div class="btn-group">
-                    <button class="btn btn-outline-secondary btn-sm" id="notifPrev">Previous</button>
-                    <button class="btn btn-outline-secondary btn-sm" id="notifNext">Next</button>
-                </div>
+                <nav aria-label="Notification pages" id="notifPager"></nav>
             </div>
         </div>
     </div>
 </div>
 
 @section Scripts {
+<script nonce='@Context.Items["CspNonce"]' src="~/js/table-pager.js" asp-append-version="true"></script>
 <script nonce='@Context.Items["CspNonce"]'>
 (function(){
 const url='@Url.Action("NotificationsData","MasterValues")';
@@ -72,8 +74,6 @@ function timeAgo(d){
 const list=document.getElementById('notifList');
 const foot=document.getElementById('notifFoot');
 const pageInfo=document.getElementById('notifPageInfo');
-const prevBtn=document.getElementById('notifPrev');
-const nextBtn=document.getElementById('notifNext');
 const pageSizeSel=document.getElementById('notifPageSize');
 let items=[],page=1,pageSize=10;
 function itemHtml(x){
@@ -100,11 +100,10 @@ function render(){
   const start=(page-1)*pageSize;
   const slice=items.slice(start,start+pageSize);
   list.innerHTML=slice.map(itemHtml).join('');
-  pageInfo.textContent=`Showing ${start+1}–${start+slice.length} of ${items.length} notification(s) • Page ${page} of ${totalPages}`;
-  prevBtn.disabled=page<=1;
-  nextBtn.disabled=page>=totalPages;
+  pageInfo.textContent=`Showing ${start+1}–${start+slice.length} of ${items.length} notification(s)`;
+  window.renderTablePager(document.getElementById('notifPager'),page,totalPages,p=>{page=p;render();});
   foot.style.display='';
-  list.scrollIntoView({block:'nearest'});
+  list.scrollTop=0;
 }
 async function load(){
   foot.style.display='none';
@@ -116,8 +115,6 @@ async function load(){
     render();
   }catch(e){items=[];foot.style.display='none';list.innerHTML='<div class="mv-empty text-danger">Unable to load notifications.</div>';}
 }
-prevBtn.onclick=()=>{if(page>1){page--;render();}};
-nextBtn.onclick=()=>{page++;render();};
 pageSizeSel.onchange=e=>{pageSize=Number(e.target.value)||10;page=1;render();};
 document.getElementById('refreshBtn').onclick=load;
 load();

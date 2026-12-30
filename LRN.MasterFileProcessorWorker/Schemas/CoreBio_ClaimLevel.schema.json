@@ -38,7 +38,8 @@
 		"when it is absent DenialCode falls to the COMMON aliases, which list 'Claim Level Denial Code' first. It",
 		"is deliberately not an alias of 'Denial Code' - that group would also feed an older file's 'Denial",
 		"Code' into the COMMON 'Claim Level Denial Code' column.",
-		"PatientBalance now reads 'Charge Balance Due Pat'; 'Pat Balance' stays the anchor."
+		"PatientBalance now reads 'Charge Balance Due Pat'; 'Pat Balance' stays the anchor.",
+		"12.09.2026 layout: 'Claim Level Combination' is headed 'CPTs', and 'Denial Code' is back."
 	],
 	"Columns": [
 		{ "Name": "Charge Claim ID", "Aliases": [ "ClaimID" ], "Required": true, "DataType": "string" },
@@ -61,8 +62,8 @@
 		{ "Name": "Charge Patient ID", "Aliases": [ "PatientID" ], "Required": false, "DataType": "string" },
 		{ "Name": "Patient Full Name", "Required": false, "DataType": "string" },
 		{ "Name": "Patient Birthday", "Aliases": [ "Patient DOB" ], "Required": false, "DataType": "date" },
-		{ "Name": "Claim Primary Payer Name", "Aliases": [ "PayerName_Raw" ], "Required": true, "DataType": "string" },
-		{ "Name": "Claim Primary Payer Type", "Aliases": [ "PayerType" ], "Required": false, "DataType": "string" },
+		{ "Name": "Claim Primary Payer Name", "Aliases": [ "Charge Primary Payer Name", "PayerName_Raw" ], "Required": true, "DataType": "string" },
+		{ "Name": "Claim Primary Payer Type", "Aliases": [ "Charge Primary Payer Type", "PayerType" ], "Required": false, "DataType": "string" },
 		{ "Name": "Claim Primary Member ID", "Required": false, "DataType": "string" },
 		{ "Name": "Charge CPT Description", "Required": false, "DataType": "string" },
 		{ "Name": "Charge CPT Code", "Required": false, "DataType": "string" },
@@ -70,7 +71,7 @@
 		{ "Name": "Charge Modifier List", "Required": false, "DataType": "string" },
 		{ "Name": "CPT X MOD X UNITS", "Required": false, "DataType": "string" },
 		{ "Name": "Line Level Combination", "Required": false, "DataType": "string" },
-		{ "Name": "Claim Level Combination", "Aliases": [ "CPT Code X Units X Modifier Orginal" ], "KeepRaw": true, "Required": true, "DataType": "string" },
+		{ "Name": "Claim Level Combination", "Aliases": [ "CPTs", "CPT Code X Units X Modifier Orginal" ], "KeepRaw": true, "Required": true, "DataType": "string" },
 		{ "Name": "Charge Diagnosis Pointer List", "Aliases": [ "ICD Pointer" ], "Required": true, "DataType": "string" },
 		{ "Name": "[Claim ICD List] {ICDCode}", "Required": false, "DataType": "string" },
 		{ "Name": "Claim ICD List", "Required": true, "DataType": "string" },
@@ -100,14 +101,19 @@
 		{ "Name": "Payment %", "Required": false, "DataType": "decimal" },
 		{ "Name": "Fully Paid #", "Required": false, "DataType": "string" },
 		{ "Name": "Fully Paid $", "Required": false, "DataType": "decimal" },
-		{ "Name": "Adjucticated #", "Required": false, "DataType": "string" },
-		{ "Name": "Adjucticated $", "Required": false, "DataType": "decimal" },
+		{ "Name": "Adjucticated #", "Aliases": [ "Adjudicated #" ], "Required": false, "DataType": "string" },
+		{ "Name": "Adjucticated $", "Aliases": [ "Adjudicated $" ], "Required": false, "DataType": "decimal" },
 		{ "Name": "30 Bucket #", "Required": false, "DataType": "string" },
 		{ "Name": "30 Bucket $", "Required": false, "DataType": "decimal" },
 		{ "Name": "60 Bucket #", "Required": false, "DataType": "string" },
 		{ "Name": "60 Bucket $", "Required": false, "DataType": "decimal" },
 		{ "Name": "Claim Status", "Aliases": [ "ClaimStatus" ], "Required": true, "DataType": "string" },
-		{ "Name": "Bill Type", "Required": false, "DataType": "string" },
+		{
+			"Name": "Bill Type",
+			"Aliases": [ "Bill Status" ],
+			"Required": false,
+			"DataType": "string"
+		},
 		{ "Name": "Incorrect Ref #", "Required": false, "DataType": "string" },
 		{ "Name": "Panel Names", "Required": false, "DataType": "string" }
 	]

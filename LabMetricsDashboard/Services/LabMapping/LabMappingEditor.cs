@@ -106,6 +106,9 @@ public static class LabMappingEditor
                 errors.Add(isLis ? $"{field.Key}: the Excel column is blank." : "A column has a blank Excel column name.");
             if (isLis && LabMappingDocument.Display(field.Properties.GetValueOrDefault("SQLColName")).Trim().Length == 0)
                 errors.Add($"Excel column '{field.SourceHeader}' has no database column.");
+            // "[Header] {Target}" is a formula, not a header: the import's required check would fail on every file.
+            if (!isLis && field.Required && Regex.IsMatch(field.SourceHeader, @"\{[^{}]+\}\s*$"))
+                errors.Add($"{field.Key} is a formula, not an Excel column, so it cannot be Required. Mark the column it reads as Required instead.");
             if (field.DataType.Length > 0 && !DataTypes.Contains(field.DataType, StringComparer.OrdinalIgnoreCase))
                 errors.Add($"{field.Key}: '{field.DataType}' is not a data type the import knows ({string.Join(", ", DataTypes)}).");
         }

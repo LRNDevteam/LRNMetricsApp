@@ -714,6 +714,12 @@ public static class StandardCsvExporter
 		public Dictionary<string, List<string>> AliasGroupByNorm { get; } = new(StringComparer.OrdinalIgnoreCase);
 
 		/// <summary>
+		/// The same groups by exact spelling, for headers whose normalized key is held by another group:
+		/// "Adjudicated #" and "Adjudicated $" both normalize to "adjudicated".
+		/// </summary>
+		public Dictionary<string, List<string>> AliasGroupByExact { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+		/// <summary>
 		/// COMMON column (normalized) -&gt; source header bound at runtime by the near-miss matcher.
 		/// Only populated for columns that nothing declared could resolve, so a renamed header keeps
 		/// flowing without a schema edit. See <see cref="ResolveDynamicColumnBindings"/>.
@@ -882,6 +888,9 @@ public static class StandardCsvExporter
 
 		foreach (var key in finalKeys)
 			ov.AliasGroupByNorm[key] = members;
+
+		foreach (var member in members)
+			ov.AliasGroupByExact[member] = members;
 	}
 
 	private static bool TryParseComposite(string raw, out CompositeTemplate template)
@@ -1352,12 +1361,14 @@ public static class StandardCsvExporter
 			// The group must actually CONTAIN this header. "30 Bucket #" and "30 Bucket $" share the
 			// key "30bucket", so the key holds whichever group registered last; without this check
 			// the "#" header resolved to the "$" group and the count column never reached the CSV.
+			// Such a header is looked up by its exact spelling instead, so its own aliases still apply.
 			if (!string.IsNullOrWhiteSpace(normalizedSourceHeader) &&
-				labOv.AliasGroupByNorm.TryGetValue(normalizedSourceHeader, out var group) &&
-				group.Count > 0 &&
-				group.Contains(sourceHeader, StringComparer.OrdinalIgnoreCase))
+				((labOv.AliasGroupByNorm.TryGetValue(normalizedSourceHeader, out var group) &&
+				  group.Contains(sourceHeader, StringComparer.OrdinalIgnoreCase)) ||
+				 labOv.AliasGroupByExact.TryGetValue(sourceHeader, out group)))
 			{
-				if (!emittedGroups.Add(NormKey(group[0])))
+				// By spelling, not normalized key: the "#" and "$" groups are two columns.
+				if (!emittedGroups.Add(group[0]))
 					continue;
 
 				var groupIndexes = group

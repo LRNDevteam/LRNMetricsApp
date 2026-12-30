@@ -157,11 +157,39 @@ var host = Host.CreateDefaultBuilder(args)
         services.AddSingleton<RevenueAnalysisAlerts>();
         services.AddSingleton<RevenueAnalysisWeeklyService>();
         services.AddHostedService<RevenueAnalysisWeeklyWorker>();
+
+        // The weekly Cash Forecast workbook (plan Part 13; CashForecastWeekly section): for each lab with EnableCashForecast
+        // and its mapping marked ready, the page's Excel workbook (no claim detail) of the week the lab database holds,
+        // stored in that week's snapshot run and reported as "Cash Forecast" on the Report Board. Same code as LRN
+        // Metrics' Cash Forecast page: the mapping from LRNMaster.dbo.CashForecastLabConfig, the lab read through
+        // SqlCashForecastSourceRepository (read-only) with the fee schedule registered above.
+        services.Configure<LRN.SnapshotGenerator.CashForecast.CashForecastWeeklyOptions>(
+            context.Configuration.GetSection(LRN.SnapshotGenerator.CashForecast.CashForecastWeeklyOptions.SectionName));
+        services.AddSingleton<LabMetricsDashboard.Services.CashForecast.ICashForecastConfigRepository,
+            LabMetricsDashboard.Services.CashForecast.SqlCashForecastConfigRepository>();
+        services.AddScoped<LabMetricsDashboard.Services.CashForecast.ICashForecastSourceRepository,
+            LabMetricsDashboard.Services.CashForecast.SqlCashForecastSourceRepository>();
+        services.AddSingleton<LRN.SnapshotGenerator.CashForecast.ICashForecastLabRunInfo, LRN.SnapshotGenerator.CashForecast.ProductionReportLabRunInfo>();
+        services.AddSingleton<LRN.SnapshotGenerator.CashForecast.CashForecastWeeklyIndex>();
+        services.AddSingleton<LRN.SnapshotGenerator.CashForecast.CashForecastWeeklyService>();
+        services.AddHostedService<LRN.SnapshotGenerator.CashForecast.CashForecastWeeklyWorker>();
     })
     .Build();
 
+// --cashforecast-once: one Cash Forecast pass now (even with CashForecastWeekly:Enabled off; the labs' own switches
+// still apply), printing what happened per lab. Builds only weeks whose workbook is missing.
+if (args.Contains("--cashforecast-once", StringComparer.OrdinalIgnoreCase))
+{
+    var lines = await host.Services.GetRequiredService<LRN.SnapshotGenerator.CashForecast.CashForecastWeeklyService>()
+        .PollAsync(CancellationToken.None, ignoreMasterSwitch: true);
+    foreach (var line in lines)
+        Console.WriteLine(line);
+    return lines.Any(l => l.Contains(": Failed:", StringComparison.Ordinal)) ? 1 : 0;
+}
+
 // One pass now, outside the service: --once. Captures whatever is due for the enabled labs and exits;
-// then builds the Revenue Analysis weeks that are due, when RevenueAnalysisWeekly:Enabled is true.
+// then builds the Revenue Analysis weeks that are due, when RevenueAnalysisWeekly:Enabled is true, and the
+// Cash Forecast workbooks, when CashForecastWeekly:Enabled is true.
 // --revenue-once runs only the Revenue Analysis pass.
 var revenueOnly = args.Contains("--revenue-once", StringComparer.OrdinalIgnoreCase);
 if (revenueOnly || args.Contains("--once", StringComparer.OrdinalIgnoreCase))
@@ -172,6 +200,10 @@ if (revenueOnly || args.Contains("--once", StringComparer.OrdinalIgnoreCase))
     var revenue = host.Services.GetRequiredService<RevenueAnalysisWeeklyService>();
     if (revenue.Enabled || revenueOnly)
         await revenue.PollAsync(CancellationToken.None, ignoreMasterSwitch: revenueOnly);
+
+    var cashForecast = host.Services.GetRequiredService<LRN.SnapshotGenerator.CashForecast.CashForecastWeeklyService>();
+    if (!revenueOnly && cashForecast.Enabled)
+        await cashForecast.PollAsync(CancellationToken.None);
     return 0;
 }
 

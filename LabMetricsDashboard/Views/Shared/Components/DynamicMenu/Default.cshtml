@@ -1,7 +1,19 @@
 @using LabMetricsDashboard.Models.Menu
 @model List<MenuItemVm>
 @inject IConfiguration Configuration
+@inject LabMetricsDashboard.Models.LabSettings LabSettingsInstance
+@inject LabMetricsDashboard.Models.LabConfigOptions LabConfigInstance
 @{
+    // Cash Forecast (CashForecast/Index) shows only while the active lab has EnableCashForecast; the role
+    // menu is not lab-aware. Forecasting Summary is hidden for labs where Cash Forecast has replaced it.
+    // ForLab returns copies, so the cached menu tree is never changed.
+    var menuItems = Model ?? new List<MenuItemVm>();
+    if (menuItems.Count > 0)
+    {
+        var cfLab = LabMetricsDashboard.Services.CashForecast.CashForecastMenu.ActiveLab(Context, ViewData, User, LabSettingsInstance, LabConfigInstance);
+        menuItems = LabMetricsDashboard.Services.CashForecast.CashForecastMenu.ForLab(menuItems, LabSettingsInstance, cfLab);
+    }
+
     // Denial Workflow lives in a separate React app (LRN.ARWorkbench, which replaced LRN.WebUI), so
     // its menu row (DenialWorkflow/Index) drives visibility, order and placement while the link
     // itself points at that app. ARWorkbench has no #aging route, so it opens on its dashboard.
@@ -46,7 +58,7 @@
 }
 else
 {
-    foreach (var menu in Model)
+    foreach (var menu in menuItems)
     {
         if (menu.Children.Any())
         {

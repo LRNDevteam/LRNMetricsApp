@@ -112,11 +112,16 @@ public sealed class WorkflowJwtIssuer
 
     /// <summary>
     /// A ten-minute token for LRN Metrics' own background jobs (the Denial Dashboard snapshot scheduler), which
-    /// call LRN.ReportsApi with no signed-in user. sub "0": it is no user, and carries no labs.
+    /// call LRN.ReportsApi with no signed-in user. sub "0": it is no user. It is never an all-labs token:
+    /// pass <paramref name="labId"/> and it carries that one lab only (the Reports API's lab check then
+    /// admits the call for that lab and refuses any other); leave it out for calls that name no lab.
     /// </summary>
-    public string CreateBackgroundServiceToken(string serviceName)
+    public string CreateBackgroundServiceToken(string serviceName, int? labId = null)
     {
         var now = DateTimeOffset.UtcNow;
+        var labs = labId is > 0
+            ? new List<object> { new { labId = labId.Value, labName = _labConfig.GetLabNameById(labId.Value) ?? string.Empty } }
+            : new List<object>();
         return Sign(new Dictionary<string, object?>
         {
             ["iss"] = _configuration["DenialWorkflowAuth:Issuer"] ?? "LRNMetrics",
@@ -124,6 +129,7 @@ public sealed class WorkflowJwtIssuer
             ["sub"] = "0",
             ["name"] = serviceName,
             ["roles"] = new[] { BackgroundServiceRole },
+            ["labs"] = labs,
             ["iat"] = now.ToUnixTimeSeconds(),
             ["exp"] = now.AddMinutes(10).ToUnixTimeSeconds()
         });

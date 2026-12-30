@@ -13,11 +13,15 @@
     .mv-filter { padding: 1rem; }
     .mv-filter .form-label { margin-bottom: .25rem; font-size: .74rem; color: #475569; font-weight: 800; text-transform: uppercase; }
     .mv-grid-wrap { position: relative; }
-    .mv-grid-scroll { overflow: auto; max-height: calc(100vh - 300px); min-height: 280px; }
-    .mv-table { min-width: 1150px; font-size: .8rem; }
+    /* Fits the width (no horizontal scroll): fixed column widths, long values wrap instead of being cut
+       off. Minimum height keeps the grid steady; past the maximum it scrolls vertically under a sticky header. */
+    .mv-grid-scroll { overflow-x: hidden; overflow-y: auto; min-height: 360px; max-height: max(360px, calc(100vh - 340px)); }
+    .mv-table { width: 100%; table-layout: fixed; font-size: .8rem; }
     .mv-table th, .mv-table td { border: 1px solid #d8e1ee; }
-    .mv-table thead th { position: sticky; top: 0; z-index: 2; background: #f8fafc; color: #0f172a; white-space: nowrap; font-size: .74rem; text-transform: uppercase; letter-spacing: .02em; }
-    .mv-table tbody td { white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+    .mv-table thead th { position: sticky; top: 0; z-index: 2; background: #f8fafc; color: #0f172a; font-size: .74rem; text-transform: uppercase; letter-spacing: .02em; vertical-align: middle; }
+    .mv-table tbody td { white-space: normal; overflow-wrap: anywhere; vertical-align: top; }
+    .mv-table .mv-badge { white-space: normal; }
+    .mv-footer .pagination { margin: 0; }
     .mv-primary { font-weight: 800; color: #0f172a; }
     .mv-badge { display: inline-flex; align-items: center; border-radius: 999px; padding: .15rem .5rem; font-size: .7rem; font-weight: 800; background: #eef2f7; color: #334155; white-space: nowrap; }
     .mv-badge.pending { background: #FDF3E3; color: #B7791F; }
@@ -59,16 +63,35 @@
         <div class="mv-loader" id="gridLoader"><div class="mv-loader-box"><span class="spinner-border spinner-border-sm"></span><span>Loading...</span></div></div>
         <div class="mv-grid-scroll">
             <table class="table table-sm table-hover table-bordered align-middle mv-table mb-0">
+                <colgroup>
+                    <col style="width:11%" />
+                    <col style="width:9%" />
+                    <col style="width:15%" />
+                    <col style="width:10%" />
+                    <col style="width:15%" />
+                    <col style="width:15%" />
+                    <col style="width:7%" />
+                    <col style="width:9%" />
+                    <col style="width:9%" />
+                </colgroup>
                 <thead><tr id="sortHeader"><th data-sort="performedOn">Timestamp (UTC)</th><th data-sort="master">Master</th><th data-sort="payerName">Payer / Global ID</th><th data-sort="fieldName">Field</th><th data-sort="oldValue">Old Value</th><th data-sort="newValue">New Value</th><th data-sort="actionType">Action</th><th data-sort="performedBy">Performed By</th><th data-sort="approvalStatus">Approval</th></tr></thead>
                 <tbody id="rows"></tbody>
             </table>
         </div>
-        <div class="mv-footer"><small id="pageInfo" class="text-muted"></small><div class="btn-group"><button class="btn btn-outline-secondary btn-sm" id="prevBtn">Previous</button><button class="btn btn-outline-secondary btn-sm" id="nextBtn">Next</button></div></div>
+        <div class="mv-footer flex-wrap">
+            <small id="pageInfo" class="text-muted"></small>
+            <div class="d-flex align-items-center gap-2 flex-wrap">
+                <label class="text-muted mb-0" for="pageSizeSel" style="font-size:.78rem;font-weight:700;">Rows per page</label>
+                <select id="pageSizeSel" class="form-select form-select-sm" style="width:auto;"><option>25</option><option selected>50</option><option>100</option><option>200</option></select>
+                <nav aria-label="Audit trail pages" id="pager"></nav>
+            </div>
+        </div>
     </div>
     <p class="mv-note mb-0">Each audit entry records the master, record identifier (Global Payer ID), field changed, old/new values, action type, performer, timestamp, approval status, approver, and rejection reason where applicable.</p>
 </div>
 
 @section Scripts {
+<script nonce='@Context.Items["CspNonce"]' src="~/js/table-pager.js" asp-append-version="true"></script>
 <script nonce='@Context.Items["CspNonce"]'>
 (function(){
 let page=1,pageSize=50,totalPages=1,sortBy='performedOn',sortDir='desc';
@@ -94,8 +117,11 @@ async function load(){
     const r=await fetch(urls.data+'?'+new URLSearchParams(fd));
     const d=await r.json();
     totalPages=d.totalPages||1;
-    document.getElementById('pageInfo').textContent=`Page ${d.page||1} of ${totalPages} - ${d.totalCount||0} entries`;
     renderRows(d.items);
+    const total=d.totalCount||0,n=(d.items||[]).length,first=(page-1)*pageSize+1;
+    document.getElementById('pageInfo').textContent=total?`Showing ${first}–${first+n-1} of ${total} entries`:'';
+    window.renderTablePager(document.getElementById('pager'),page,totalPages,p=>{page=p;load();});
+    document.querySelector('.mv-grid-scroll').scrollTop=0;
   }catch(e){document.getElementById('rows').innerHTML='<tr><td colspan="9"><div class="mv-empty text-danger">Unable to load the audit trail.</div></td></tr>';}
   finally{setBusy(false);}
 }
@@ -119,8 +145,7 @@ sortHeaders.forEach(th=>th.addEventListener('click',()=>{
   page=1;renderSortIndicators();load();
 }));
 renderSortIndicators();
-document.getElementById('prevBtn').onclick=()=>{if(page>1){page--;load();}};
-document.getElementById('nextBtn').onclick=()=>{if(page<totalPages){page++;load();}};
+document.getElementById('pageSizeSel').onchange=e=>{pageSize=Number(e.target.value)||50;page=1;load();};
 load();
 })();
 </script>

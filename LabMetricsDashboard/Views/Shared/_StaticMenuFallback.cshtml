@@ -188,12 +188,21 @@
                 </a>
             </li>
         }
-        else
+        else if (labConfig?.ForecastingSummaryRetired != true) @* replaced by Cash Forecast below: no greyed-out row *@
         {
             <li>
                 <span class="dropdown-item disabled" title="This feature is not enabled for the selected lab">
                     <i class="bi bi-calendar3"></i> Forecasting Summary
                 </span>
+            </li>
+        }
+
+        @if (labConfig?.EnableCashForecast == true)
+        {
+            <li>
+                <a class="dropdown-item" asp-controller="CashForecast" asp-action="Index" asp-route-lab="@activeLab">
+                    <i class="bi bi-cash-coin"></i> Cash Forecast
+                </a>
             </li>
         }
 

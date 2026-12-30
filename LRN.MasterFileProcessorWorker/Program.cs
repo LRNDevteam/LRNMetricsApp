@@ -98,6 +98,8 @@ var host = Host.CreateDefaultBuilder(args)
 		// upstream run that filled them reports Completed, and only once per run.
 		services.AddSingleton<LRN.MasterFileProcessorWorker.Database.LabSourceRunGate>();
 		services.AddSingleton<LRN.MasterFileProcessorWorker.Database.LabActivationReader>();
+		// Applies mappings saved in LRN Metrics (Lab Mapping Manager) to the schema files before a lab runs.
+		services.AddSingleton<LRN.MasterFileProcessorWorker.Database.LabMappingFileSync>();
 		services.AddSingleton<LRN.MasterFileProcessorWorker.ProcessLogging.RerunRequestStore>();
 		services.AddSingleton<LRN.MasterFileProcessorWorker.ProcessLogging.MasterFileUploadStore>();
 

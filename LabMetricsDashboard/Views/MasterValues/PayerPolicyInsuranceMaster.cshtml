@@ -17,21 +17,30 @@
     .mv-perm-strip { font-size: .8rem; color: #64748b; background: #fff; border: 1px dashed #d9e2ef; border-radius: 8px; padding: .5rem .85rem; }
     .mv-perm-strip b { color: #1F3B57; }
     .mv-grid-wrap { position: relative; }
-    .mv-grid-scroll { overflow: auto; overflow-x: auto; max-height: calc(100vh - 315px); min-height: 315px; }
-    .mv-table { min-width: 1900px; font-size: .8rem; }
+    /* Fits the width (no horizontal scroll): the key columns stay in the table, the rest open in a
+       details panel under the row. Minimum height keeps the grid steady; past the maximum it scrolls
+       vertically under a sticky header. */
+    .mv-grid-scroll { overflow-x: hidden; overflow-y: auto; min-height: 360px; max-height: max(360px, calc(100vh - 340px)); }
+    .mv-table { width: 100%; table-layout: fixed; font-size: .8rem; }
     .mv-table th, .mv-table td { border: 1px solid #d8e1ee; }
-    .mv-table thead th { position: sticky; top: 0; z-index: 2; background: #f8fafc; color: #0f172a; border-bottom: 1px solid #b8c5d6; white-space: nowrap; font-size: .74rem; text-transform: uppercase; letter-spacing: .02em; }
+    .mv-table thead th { position: sticky; top: 0; z-index: 2; background: #f8fafc; color: #0f172a; border-bottom: 1px solid #b8c5d6; font-size: .74rem; text-transform: uppercase; letter-spacing: .02em; vertical-align: middle; }
     .mv-table thead th.sortable { cursor: pointer; user-select: none; }
     .mv-table thead th.sortable:hover { background: #eef6ff; color: #0b5ed7; }
     .mv-sort { color: #64748b; font-size: .72rem; margin-left: .25rem; }
     .mv-table thead th.sorted .mv-sort { color: #0b5ed7; }
-    .mv-table tbody td { white-space: normal; word-break: break-word; vertical-align: top; min-width: 90px; }
+    .mv-table tbody td { white-space: normal; overflow-wrap: anywhere; vertical-align: top; }
     .mv-table tbody tr:hover td { background: #f8fbff; }
-    /* Actions column: only as wide as its buttons, pinned right while scrolling horizontally */
-    .mv-table th:last-child, .mv-table td:last-child { position: sticky; right: 0; width: 1%; min-width: 0; white-space: nowrap; box-shadow: -6px 0 8px -6px rgba(15, 23, 42, .18); }
-    .mv-table td:last-child { background: #fff; z-index: 1; vertical-align: middle; }
-    .mv-table thead th:last-child { z-index: 3; }
-    .mv-table tbody tr:hover td:last-child { background: #f8fbff; }
+    .mv-table .mv-badge { white-space: normal; }
+    .mv-row-actions { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
+    .mv-expand { border: 0; background: transparent; padding: 0; width: 24px; height: 24px; color: #475569; }
+    .mv-expand i { display: inline-block; transition: transform .15s; }
+    .mv-expand[aria-expanded="true"] i { transform: rotate(90deg); }
+    .mv-table tr.mv-detail > td { background: #f8fafc; padding: .6rem .9rem .75rem 2.6rem; }
+    .mv-detail-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: .5rem 1.25rem; }
+    .mv-detail-grid dt { font-size: .68rem; text-transform: uppercase; letter-spacing: .02em; color: #64748b; font-weight: 800; margin: 0; }
+    .mv-detail-grid dd { margin: 0; color: #0f172a; overflow-wrap: anywhere; }
+    .mv-detail-grid .wide { grid-column: 1 / -1; }
+    .mv-footer .pagination { margin: 0; }
     .mv-primary { font-weight: 800; color: #0f172a; }
     .mv-badge { display: inline-flex; align-items: center; border-radius: 999px; padding: .15rem .5rem; font-size: .72rem; font-weight: 800; background: #eef2f7; color: #334155; }
     .mv-badge.on { background: #dcfce7; color: #166534; }
@@ -106,16 +115,47 @@
         <div class="mv-loader" id="gridLoader"><div class="mv-loader-box"><span class="spinner-border spinner-border-sm"></span><span id="busyText">Loading records...</span></div></div>
         <div class="mv-grid-scroll">
             <table class="table table-sm table-hover table-bordered align-middle mv-table mb-0">
-                <thead><tr><th class="sortable" data-sort="globalPayerId">Global Payer ID <span class="mv-sort"></span></th><th class="sortable" data-sort="globalPayerCode">Global Payer Code <span class="mv-sort"></span></th><th class="sortable" data-sort="payerName">Payer Name <span class="mv-sort"></span></th><th class="sortable" data-sort="payerNameNormalized">Normalized <span class="mv-sort"></span></th><th class="sortable" data-sort="payerFamily">Payer Family <span class="mv-sort"></span></th><th class="sortable" data-sort="payerFamilySource">Family Source <span class="mv-sort"></span></th><th class="sortable" data-sort="payerShortCode">Short Code <span class="mv-sort"></span></th><th class="sortable" data-sort="payerGroupCode">Group Code <span class="mv-sort"></span></th><th class="sortable" data-sort="planType">Plan Type <span class="mv-sort"></span></th><th class="sortable" data-sort="payerState">Payer State <span class="mv-sort"></span></th><th class="sortable" data-sort="isActive">Status <span class="mv-sort"></span></th><th class="sortable" data-sort="benefitAdminCode">Benefit Code <span class="mv-sort"></span></th><th class="sortable" data-sort="benefitAdministrator">Benefit Manager <span class="mv-sort"></span></th><th class="sortable" data-sort="remarks">Remarks <span class="mv-sort"></span></th><th class="text-end">Actions</th></tr></thead>
+                <colgroup>
+                    <col style="width:38px" />
+                    <col style="width:9%" />
+                    <col style="width:20%" />
+                    <col style="width:18%" />
+                    <col style="width:13%" />
+                    <col style="width:11%" />
+                    <col style="width:8%" />
+                    <col style="width:9%" />
+                    <col style="width:130px" />
+                </colgroup>
+                @* Family, codes, benefit manager and remarks open in the row's details panel (chevron). *@
+                <thead><tr><th class="text-center"><button type="button" class="mv-expand" id="expandAllBtn" aria-expanded="false" title="Show details for every row" aria-label="Show details for every row"><i class="bi bi-chevron-right"></i></button></th><th class="sortable" data-sort="globalPayerId">Global Payer ID <span class="mv-sort"></span></th><th class="sortable" data-sort="payerName">Payer Name <span class="mv-sort"></span></th><th class="sortable" data-sort="payerNameNormalized">Normalized <span class="mv-sort"></span></th><th class="sortable" data-sort="globalPayerCode">Global Payer Code <span class="mv-sort"></span></th><th class="sortable" data-sort="planType">Plan Type <span class="mv-sort"></span></th><th class="sortable" data-sort="payerState">Payer State <span class="mv-sort"></span></th><th class="sortable" data-sort="isActive">Status <span class="mv-sort"></span></th><th class="text-end">Actions</th></tr></thead>
                 <tbody id="rows"></tbody>
             </table>
         </div>
         <div class="mv-footer">
             <small id="pageInfo" class="text-muted"></small>
-            <div class="d-flex align-items-center gap-2">
-                <label class="text-muted" style="font-size:.78rem;font-weight:700;">Page size</label>
+            <div class="d-flex align-items-center gap-2 flex-wrap">
+                <label class="text-muted mb-0" for="sortSel" style="font-size:.78rem;font-weight:700;">Sort by</label>
+                <select id="sortSel" class="form-select form-select-sm" style="width:auto;">
+                    <option value="">Default</option>
+                    <option value="globalPayerId">Global Payer ID</option>
+                    <option value="payerName">Payer Name</option>
+                    <option value="payerNameNormalized">Normalized</option>
+                    <option value="globalPayerCode">Global Payer Code</option>
+                    <option value="planType">Plan Type</option>
+                    <option value="payerState">Payer State</option>
+                    <option value="isActive">Status</option>
+                    <option value="payerFamily">Payer Family</option>
+                    <option value="payerFamilySource">Family Source</option>
+                    <option value="payerShortCode">Short Code</option>
+                    <option value="payerGroupCode">Group Code</option>
+                    <option value="benefitAdminCode">Benefit Code</option>
+                    <option value="benefitAdministrator">Benefit Manager</option>
+                    <option value="remarks">Remarks</option>
+                </select>
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="sortDirBtn" title="Ascending" aria-label="Sort direction: ascending"><i class="bi bi-sort-up"></i></button>
+                <label class="text-muted mb-0 ms-2" for="pageSizeSel" style="font-size:.78rem;font-weight:700;">Rows per page</label>
                 <select id="pageSizeSel" class="form-select form-select-sm" style="width:auto;"><option>10</option><option selected>20</option><option>50</option><option>100</option><option>500</option><option>1000</option></select>
-                <div class="btn-group"><button class="btn btn-outline-secondary btn-sm" id="prevBtn">Previous</button><button class="btn btn-outline-secondary btn-sm" id="nextBtn">Next</button></div>
+                <nav aria-label="Payer pages" id="pager"></nav>
             </div>
         </div>
     </div>
@@ -175,6 +215,7 @@
 }
 
 @section Scripts {
+<script nonce='@Context.Items["CspNonce"]' src="~/js/table-pager.js" asp-append-version="true"></script>
 <script nonce='@Context.Items["CspNonce"]'>
 (function(){
 const canWrite=@(Model.CanWrite ? "true" : "false"),requiresApproval=@(Model.RequiresApproval ? "true" : "false");
@@ -184,7 +225,8 @@ let nextGid=null;                 // MAX(GlobalPayerId)+1, fetched when the Add 
 const normalizedMap={};           // normalized (UPPER) -> a policy record sharing that group
 let normTimer=null;
 const US_STATES=['AL','AK','AZ','AR','CA','CO','CT','DE','DC','FL','GA','HI','ID','IL','IN','IA','KS','KY','LA','ME','MD','MA','MI','MN','MS','MO','MT','NE','NV','NH','NJ','NM','NY','NC','ND','OH','OK','OR','PA','RI','SC','SD','TN','TX','UT','VT','VA','WA','WV','WI','WY'];
-const COLS=15;
+const COLS=9;
+const expanded=new Set(); // rows whose details panel is open (kept across reloads)
 const editModal=canWrite?new bootstrap.Modal(document.getElementById('editModal')):null;
 const loader=document.getElementById('gridLoader'),busyText=document.getElementById('busyText');
 function esc(v){return (v??'').toString().replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));}
@@ -192,7 +234,22 @@ function normalize(v){return (v||'').toString().toUpperCase().replace(/[^A-Z0-9]
 function isInactiveVal(v){return /inactive|^no$|^false$|^0$|^n$/i.test((v||'').toString().trim());}
 function isActiveVal(v){return !isInactiveVal(v);} // blank/unknown counts as active so rows are never left without actions
 function qs(){const fd=new FormData(document.getElementById('filterForm'));fd.set('page',page);fd.set('pageSize',pageSize);if(sortColumn){fd.set('sortColumn',sortColumn);fd.set('sortDirection',sortDirection);}return new URLSearchParams(fd).toString();}
-function updateSortHeaders(){document.querySelectorAll('th.sortable').forEach(th=>{const active=th.dataset.sort===sortColumn;th.classList.toggle('sorted',active);th.querySelector('.mv-sort').textContent=active?(sortDirection==='asc'?'▲':'▼'):'↕';});}
+function updateSortHeaders(){
+  document.querySelectorAll('th.sortable').forEach(th=>{const active=th.dataset.sort===sortColumn;th.classList.toggle('sorted',active);th.querySelector('.mv-sort').textContent=active?(sortDirection==='asc'?'▲':'▼'):'↕';});
+  // The Sort by list also covers the columns that live in the details panel.
+  document.getElementById('sortSel').value=sortColumn;
+  const dirBtn=document.getElementById('sortDirBtn'),asc=sortDirection==='asc';
+  dirBtn.disabled=!sortColumn;
+  dirBtn.title=asc?'Ascending':'Descending';
+  dirBtn.setAttribute('aria-label','Sort direction: '+(asc?'ascending':'descending'));
+  dirBtn.innerHTML=`<i class="bi ${asc?'bi-sort-up':'bi-sort-down'}"></i>`;
+}
+function renderFooter(d){
+  const total=d.totalCount||0,n=(d.items||[]).length,first=(page-1)*pageSize+1;
+  document.getElementById('pageInfo').textContent=total?`Showing ${first}–${first+n-1} of ${total} records`:'';
+  window.renderTablePager(document.getElementById('pager'),page,totalPages,p=>{page=p;load();});
+  document.querySelector('.mv-grid-scroll').scrollTop=0;
+}
 function setBusy(on,text){busyText.textContent=text||'Working...';loader.classList.toggle('active',on);document.querySelectorAll('button,input,select,textarea').forEach(x=>{if(!x.closest('.modal.show')&&!x.closest('tr.mv-editing'))x.disabled=on;});}
 function setBtn(btn,on,text){btn.disabled=on;if(on){btn.dataset.old=btn.innerHTML;btn.innerHTML='<span class="spinner-border spinner-border-sm me-1"></span>'+text;}else if(btn.dataset.old){btn.innerHTML=btn.dataset.old;delete btn.dataset.old;}}
 async function errorText(r){try{const j=await r.json();return j.message||j.title||JSON.stringify(j);}catch{return await r.text();}}
@@ -203,16 +260,36 @@ function rowActions(x){
   const deact=isActiveVal(x.isActive)?` <button class="btn btn-sm btn-outline-danger stat" data-id="${x.ppInsuranceMasterId}" data-name="${esc(x.payerNameRaw)}" title="Deactivate"><i class="bi bi-slash-circle"></i></button>`:'';
   return `<button class="btn btn-sm btn-outline-primary edit" data-id="${x.ppInsuranceMasterId}" title="Edit"><i class="bi bi-pencil"></i> Edit</button>${deact}`;
 }
+function detail(label,value,wide){return `<div${wide?' class="wide"':''}><dt>${label}</dt><dd>${value===''?'—':value}</dd></div>`;}
 function rowHtml(x){
-  return `<tr data-id="${x.ppInsuranceMasterId}"><td>${esc(x.globalPayerId??'—')}</td><td class="mv-primary">${esc(x.globalPayerCode)}</td><td class="mv-primary">${esc(x.payerNameRaw)}</td><td>${esc(x.payerNameNormalized)}</td><td>${esc(x.payerFamily)}</td><td>${esc(x.payerFamilySource)}</td><td>${esc(x.payerShortCode)}</td><td>${esc(x.payerGroupCode)}</td><td>${esc(x.planType)}</td><td>${esc(x.payerState)}</td><td>${badge(x.isActive)}</td><td>${esc(x.benefitAdminCode)}</td><td>${esc(x.benefitAdministrator)}</td><td>${esc(x.remarks)}</td><td class="text-end text-nowrap">${rowActions(x)}</td></tr>`;
+  const id=String(x.ppInsuranceMasterId),open=expanded.has(id);
+  return `<tr data-id="${id}"><td class="text-center"><button type="button" class="mv-expand" data-expand="${id}" aria-expanded="${open}" aria-controls="det-${id}" title="Show all details" aria-label="Show all details for ${esc(x.payerNameRaw)}"><i class="bi bi-chevron-right"></i></button></td><td>${esc(x.globalPayerId??'—')}</td><td class="mv-primary">${esc(x.payerNameRaw)}</td><td>${esc(x.payerNameNormalized)}</td><td class="mv-primary">${esc(x.globalPayerCode)}</td><td>${esc(x.planType)}</td><td>${esc(x.payerState)}</td><td>${badge(x.isActive)}</td><td><div class="mv-row-actions">${rowActions(x)}</div></td></tr>`
+    +`<tr class="mv-detail${open?'':' d-none'}" id="det-${id}"><td colspan="${COLS}"><dl class="mv-detail-grid mb-0">${detail('Payer Family',esc(x.payerFamily))}${detail('Family Source',esc(x.payerFamilySource))}${detail('Short Code',esc(x.payerShortCode))}${detail('Group Code',esc(x.payerGroupCode))}${detail('Benefit Code',esc(x.benefitAdminCode))}${detail('Benefit Manager',esc(x.benefitAdministrator))}${detail('Remarks',esc(x.remarks),true)}</dl></td></tr>`;
 }
-function renderRows(items){currentItems=items||[];document.getElementById('rows').innerHTML=currentItems.map(rowHtml).join('')||`<tr><td colspan="${COLS}"><div class="mv-empty"><div class="fw-bold">No records found</div><div>Adjust filters or import the master file.</div></div></td></tr>`;}
-async function load(){updateSortHeaders();const query=qs();setBusy(true,'Loading records...');try{const r=await fetch(urls.data+'?'+query);const d=await r.json();totalPages=d.totalPages||1;document.getElementById('pageInfo').textContent=`Page ${d.page||1} of ${totalPages} - ${d.totalCount||0} records`;renderRows(d.items);}catch(e){document.getElementById('rows').innerHTML=`<tr><td colspan="${COLS}"><div class="mv-empty text-danger">Unable to load records.</div></td></tr>`;}finally{setBusy(false);}}
+function setExpanded(id,open){
+  const btn=document.querySelector(`[data-expand="${id}"]`),row=document.getElementById('det-'+id);
+  if(!btn||!row)return;
+  btn.setAttribute('aria-expanded',open);row.classList.toggle('d-none',!open);
+  if(open)expanded.add(id);else expanded.delete(id);
+  syncExpandAll();
+}
+function syncExpandAll(){
+  const all=currentItems.length>0&&currentItems.every(x=>expanded.has(String(x.ppInsuranceMasterId)));
+  document.getElementById('expandAllBtn').setAttribute('aria-expanded',all);
+}
+document.getElementById('rows').addEventListener('click',e=>{const b=e.target.closest('[data-expand]');if(b)setExpanded(b.dataset.expand,b.getAttribute('aria-expanded')!=='true');});
+document.getElementById('expandAllBtn').addEventListener('click',e=>{
+  const btn=e.currentTarget,open=btn.getAttribute('aria-expanded')!=='true';
+  btn.setAttribute('aria-expanded',open);
+  currentItems.forEach(x=>setExpanded(String(x.ppInsuranceMasterId),open));
+});
+function renderRows(items){currentItems=items||[];document.getElementById('rows').innerHTML=currentItems.map(rowHtml).join('')||`<tr><td colspan="${COLS}"><div class="mv-empty"><div class="fw-bold">No records found</div><div>Adjust filters or import the master file.</div></div></td></tr>`;syncExpandAll();}
+async function load(){updateSortHeaders();const query=qs();setBusy(true,'Loading records...');try{const r=await fetch(urls.data+'?'+query);const d=await r.json();totalPages=d.totalPages||1;renderRows(d.items);renderFooter(d);}catch(e){document.getElementById('rows').innerHTML=`<tr><td colspan="${COLS}"><div class="mv-empty text-danger">Unable to load records.</div></td></tr>`;}finally{setBusy(false);}}
 document.getElementById('filterForm').onsubmit=e=>{e.preventDefault();page=1;load();};
 document.querySelectorAll('th.sortable').forEach(th=>th.addEventListener('click',()=>{const col=th.dataset.sort;if(sortColumn===col){sortDirection=sortDirection==='asc'?'desc':'asc';}else{sortColumn=col;sortDirection='asc';}page=1;load();}));
 document.getElementById('resetBtn').onclick=()=>{document.getElementById('filterForm').reset();page=1;load();};
-document.getElementById('prevBtn').onclick=()=>{if(page>1){page--;load();}};
-document.getElementById('nextBtn').onclick=()=>{if(page<totalPages){page++;load();}};
+document.getElementById('sortSel').onchange=e=>{sortColumn=e.target.value;sortDirection='asc';page=1;load();};
+document.getElementById('sortDirBtn').onclick=()=>{if(!sortColumn)return;sortDirection=sortDirection==='asc'?'desc':'asc';page=1;load();};
 document.getElementById('pageSizeSel').onchange=e=>{pageSize=Number(e.target.value);page=1;load();};
 document.getElementById('exportBtn').onclick=()=>{const btn=document.getElementById('exportBtn');setBtn(btn,true,'Exporting...');window.lmdExcelDownload(urls.export+'?'+qs());setTimeout(()=>setBtn(btn,false),1800);};
 

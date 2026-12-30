@@ -1,0 +1,288 @@
+@model LabMetricsDashboard.Models.CashForecastPageViewModel
+@using System.Text.Json
+@{
+    ViewData["Title"] = "Cash Forecast";
+}
+
+<style>
+    #cfp .cfp-kpi { border: 1px solid #dee2e6; border-radius: .5rem; background: #fff; padding: .75rem 1rem; height: 100%; }
+    #cfp .cfp-kpi .l { font-size: .72rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: #6c757d; }
+    #cfp .cfp-kpi .v { font-size: 1.6rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+    #cfp .cfp-kpi .s { font-size: .8rem; color: #6c757d; }
+    #cfp .eyebrow { font-size: .7rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #0F6B66; }
+    #cfp table td, #cfp table th { white-space: nowrap; font-variant-numeric: tabular-nums; }
+    #cfp table.num td, #cfp table.num th { text-align: right; }
+    #cfp table td.l, #cfp table th.l { white-space: normal; text-align: left; }
+    #cfp tr.tot td { font-weight: 700; background: #f8f9fa; }
+    #cfp .cfp-ctl { display: flex; flex-wrap: wrap; gap: .75rem 1.5rem; align-items: center; font-size: .875rem; }
+    #cfp .cfp-ctl input[type=range] { width: 130px; vertical-align: middle; }
+    #cfp .cfp-adv { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: .4rem 1.25rem; font-size: .8rem; }
+    #cfp .cfp-adv label { display: flex; justify-content: space-between; gap: .5rem; align-items: center; }
+    #cfp .cfp-adv input { width: 110px; }
+    #cfp .cfp-chart { position: relative; height: 320px; }
+    #cfp .cfp-chart.sm { height: 240px; }
+    #cfp #cfp-p-table td.l:first-child, #cfp #cfp-p-table th.l:first-child, #cfp .cfp-drill td.l:first-child { min-width: 200px; }
+    #cfp .cfp-chip { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: .72rem; font-weight: 600; white-space: nowrap; }
+    #cfp tr.cfp-click { cursor: pointer; }
+    #cfp tr.cfp-sel td { background: #E4F1EF; }
+    #cfp .cfp-drill { border-left: 3px solid #0F6B66; }
+    #cfp .busy { opacity: .55; pointer-events: none; transition: opacity .15s; }
+</style>
+
+<div class="d-flex justify-content-between align-items-start mb-3 flex-wrap gap-2">
+    <div>
+        <h4 class="mb-0"><i class="bi bi-cash-coin"></i> Cash Forecast</h4>
+        <small class="text-muted">Insurance money expected in each of the next 13 weeks, from claims already sent, recent tests not yet billed and future tests.</small>
+    </div>
+    @if (Model.Labs.Count > 0)
+    {
+        <form method="get" asp-action="Index" class="d-flex gap-2 align-items-center">
+            <label for="cfp-lab" class="small fw-bold mb-0">Lab</label>
+            <select id="cfp-lab" name="lab" class="form-select form-select-sm" style="min-width:220px">
+                @foreach (var l in Model.Labs)
+                {
+                    <option value="@l" selected="@(l == Model.Lab)">@l</option>
+                }
+            </select>
+        </form>
+    }
+</div>
+
+@if (Model.Lab is null)
+{
+    <div class="alert alert-info">Cash Forecast is not switched on for any lab yet. Please contact your administrator.</div>
+}
+else
+{
+    @Html.AntiForgeryToken()
+    <div id="cfp"
+         data-lab="@Model.Lab"
+         data-admin="@(Model.IsAdmin ? "true" : "false")"
+         data-run-url="@Url.Action("Run")"
+         data-backtest-url="@Url.Action("Backtest")"
+         data-performance-url="@Url.Action("Performance")"
+         data-drill-url="@Url.Action("Drill")"
+         data-export-excel-url="@Url.Action("ExportExcel")"
+         data-export-weekly-url="@Url.Action("WeeklyCsv")"
+         data-export-performance-url="@Url.Action("PerformanceCsv")"
+         data-export-claims-url="@(Model.CanExportClaims ? Url.Action("ClaimDetailCsv") : "")"
+         data-weekly-list-url="@Url.Action("WeeklyWorkbooks")"
+         data-weekly-file-url="@Url.Action("WeeklyWorkbook")">
+
+        <div id="cfp-alerts"></div>
+
+        <div class="d-flex align-items-end gap-2 mb-3 border-bottom">
+            <ul class="nav nav-tabs small border-0 flex-grow-1" role="tablist">
+                <li class="nav-item"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#cfp-tab-forecast" type="button">Forecast</button></li>
+                <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#cfp-tab-performance" type="button" id="cfp-perf-tab">Performance</button></li>
+            </ul>
+            <div class="dropdown mb-1">
+                <button type="button" class="btn btn-outline-secondary btn-sm dropdown-toggle" id="cfp-dl-btn" data-bs-toggle="dropdown" aria-expanded="false" disabled>
+                    <i class="bi bi-download"></i> <span id="cfp-dl-label">Download</span>
+                </button>
+                <ul class="dropdown-menu dropdown-menu-end small" aria-labelledby="cfp-dl-btn">
+                    <li><button type="button" class="dropdown-item" data-dl="excel"><i class="bi bi-file-earmark-excel"></i> Excel workbook (every table)</button></li>
+                    <li><button type="button" class="dropdown-item" data-dl="weekly"><i class="bi bi-filetype-csv"></i> Weekly forecast (CSV)</button></li>
+                    <li><button type="button" class="dropdown-item" data-dl="performance"><i class="bi bi-filetype-csv"></i> Performance view (CSV)</button></li>
+                    @if (Model.CanExportClaims)
+                    {
+                        <li><hr class="dropdown-divider" /></li>
+                        <li><button type="button" class="dropdown-item" data-dl="claims"><i class="bi bi-filetype-csv"></i> Claim detail (CSV)</button></li>
+                    }
+                    <li id="cfp-weekly-head" class="d-none"><hr class="dropdown-divider" /><h6 class="dropdown-header">Stored weekly workbooks</h6></li>
+                    <li id="cfp-weekly-end" class="d-none"><span class="dropdown-item-text text-muted" style="max-width:300px;white-space:normal">Built each week from that week's data, as it stood then; no claim detail.</span></li>
+                    <li><hr class="dropdown-divider" /></li>
+                    <li><span class="dropdown-item-text text-muted" style="max-width:300px;white-space:normal">Downloads use the as-of date and what-ifs shown@(Model.CanExportClaims ? "; the workbook includes claim detail" : ""). The Performance sheet and CSV use the Performance tab's view.</span></li>
+                </ul>
+            </div>
+        </div>
+
+        <div class="tab-content">
+            <div class="tab-pane fade show active" id="cfp-tab-forecast" role="tabpanel">
+                <div id="cfp-status" class="small text-muted mb-2">Loading the forecast&hellip; The first load of a lab reads its claims and can take a minute.</div>
+                <div id="cfp-body" class="d-none">
+                    <div id="cfp-note" class="alert alert-light border small mb-3"></div>
+                    <div id="cfp-checks"></div>
+
+                    <div class="row g-3 mb-3" id="cfp-kpis"></div>
+
+                    <div class="card shadow-sm mb-3">
+                        <div class="card-body">
+                            <div class="eyebrow">Assumptions</div>
+                            <div class="cfp-ctl">
+                                <label>As of <input type="date" id="cfp-asof" class="form-control form-control-sm d-inline-block" style="width:auto" /></label>
+                                <label>Denials being worked at <input type="range" min="0" max="100" step="5" id="cfp-den" /> <b id="cfp-den-v"></b></label>
+                                <label title="Scales recent and future tests; 110% means 10% more tests (volume_factor)">Test volume <input type="range" min="50" max="150" step="5" id="cfp-vol" /> <b id="cfp-vol-v"></b></label>
+                                <label><input type="checkbox" class="form-check-input" id="cfp-unbilled" /> Include recent and future tests</label>
+                                <label><input type="checkbox" class="form-check-input" id="cfp-pnp" /> Include &ldquo;paid, not posted&rdquo;</label>
+                                <label title="The date a claim's age and its time to payment are counted from; the weekly paid rates are learned from the same date">Age claims from
+                                    <select class="form-select form-select-sm d-inline-block w-auto" id="cfp-aging">
+                                        <option value="dos">Date of service</option>
+                                        <option value="billed">Billed date</option>
+                                    </select>
+                                </label>
+                                <span class="ms-auto d-flex gap-2">
+                                    <button type="button" class="btn btn-outline-secondary btn-sm" id="cfp-reset" title="Back to this lab's configured parameters">Reset</button>
+                                    @if (Model.IsAdmin)
+                                    {
+                                        <button type="button" class="btn btn-outline-secondary btn-sm" id="cfp-refresh" title="Read the lab database again instead of using the copy read in the last 30 minutes"><i class="bi bi-arrow-clockwise"></i> Re-read database</button>
+                                    }
+                                </span>
+                            </div>
+                            <details class="mt-2">
+                                <summary class="small text-primary">Advanced parameters</summary>
+                                <div class="cfp-adv mt-2" id="cfp-adv"></div>
+                                <div class="mt-2"><button type="button" class="btn btn-primary btn-sm" id="cfp-apply">Apply</button></div>
+                            </details>
+                            <div class="small text-muted mt-2">Changes here are a what-if for this page only; the lab's saved parameters do not change.</div>
+                        </div>
+                    </div>
+
+                    <div class="card shadow-sm mb-3">
+                        <div class="card-body">
+                            <div class="eyebrow">Weekly cash</div>
+                            <h6 class="mb-0" id="cfp-chart-title">Actual deposits (last 13 weeks) and forecast</h6>
+                            <p class="small text-muted">Week ending dates. Actual = insurance payments with a payment date.</p>
+                            <div class="cfp-chart"><canvas id="cfp-chart"></canvas></div>
+                        </div>
+                    </div>
+
+                    <div class="card shadow-sm mb-3">
+                        <div class="card-body">
+                            <div class="eyebrow">Forecast by week</div>
+                            <h6>Weekly forecast</h6>
+                            <div class="table-responsive"><table class="table table-sm num mb-0" id="cfp-weekly"></table></div>
+                        </div>
+                    </div>
+
+                    <div class="card shadow-sm mb-3">
+                        <div class="card-body">
+                            <div class="eyebrow">By insurer group</div>
+                            <h6 class="mb-0">Where the forecast cash comes from</h6>
+                            <p class="small text-muted" id="cfp-groups-sub"></p>
+                            <div class="table-responsive"><table class="table table-sm num mb-0" id="cfp-groups"></table></div>
+                        </div>
+                    </div>
+
+                    <div class="row g-3 mb-3">
+                        <div class="col-lg-6">
+                            <div class="card shadow-sm h-100">
+                                <div class="card-body">
+                                    <div class="eyebrow">Open claims</div>
+                                    <h6 class="mb-0">What is in and out of the forecast</h6>
+                                    <p class="small text-muted" id="cfp-classes-sub"></p>
+                                    <table class="table table-sm num mb-0" id="cfp-classes"></table>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="col-lg-6">
+                            <div class="card shadow-sm h-100">
+                                <div class="card-body">
+                                    <div class="eyebrow">Insurers that do not pay</div>
+                                    <h6 class="mb-0">Insurers given zero cash</h6>
+                                    <p class="small text-muted" id="cfp-nonpay-sub"></p>
+                                    <div id="cfp-nonpay"></div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="card shadow-sm mb-3">
+                        <div class="card-body">
+                            <div class="eyebrow">Payment patterns</div>
+                            <h6 class="mb-0">How fast each insurer group pays, and how much</h6>
+                            <p class="small text-muted" id="cfp-patterns-sub"></p>
+                            <div class="table-responsive"><table class="table table-sm num mb-0" id="cfp-patterns"></table></div>
+                        </div>
+                    </div>
+
+                    <div class="card shadow-sm mb-4">
+                        <div class="card-body">
+                            <div class="eyebrow">Back-test</div>
+                            <h6 class="mb-0">How accurate would it have been?</h6>
+                            <p class="small text-muted">The model re-run as of a past date with only the data known then, against what was actually paid. Within &plusmn;10% is the accuracy target.</p>
+                            <div class="cfp-ctl mb-2">
+                                <label>Forecast as of <input type="date" id="cfp-bt-asof" class="form-control form-control-sm d-inline-block" style="width:auto" /></label>
+                                <button type="button" class="btn btn-primary btn-sm" id="cfp-bt-run">Run back-test</button>
+                            </div>
+                            <div id="cfp-bt"><p class="small text-muted mb-0">Not run yet.</p></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="tab-pane fade" id="cfp-tab-performance" role="tabpanel">
+                <div id="cfp-perf-status" class="small text-muted mb-2">Loading&hellip;</div>
+                <div id="cfp-perf-body" class="d-none">
+                    <div id="cfp-perf-note" class="alert alert-light border small mb-3"></div>
+                    <div class="row g-3 mb-3" id="cfp-perf-kpis"></div>
+
+                    <div class="card shadow-sm mb-3">
+                        <div class="card-body">
+                            <div class="eyebrow">View</div>
+                            <div class="cfp-ctl">
+                                <label>View by <select class="form-select form-select-sm d-inline-block w-auto" id="cfp-p-dim"></select></label>
+                                <label>Break down by <select class="form-select form-select-sm d-inline-block w-auto" id="cfp-p-by"></select></label>
+                                <label>Show
+                                    <select class="form-select form-select-sm d-inline-block w-auto" id="cfp-p-show">
+                                        <option value="all">All</option>
+                                        <option>Above expected</option>
+                                        <option>As expected</option>
+                                        <option>Below expected</option>
+                                        <option>Too few claims</option>
+                                        <option>No benchmark</option>
+                                    </select>
+                                </label>
+                                <label>Sort by
+                                    <select class="form-select form-select-sm d-inline-block w-auto" id="cfp-p-sort">
+                                        <option value="expected">Expected amount</option>
+                                        <option value="forecast">13-week forecast</option>
+                                        <option value="index_low">Index, lowest first</option>
+                                        <option value="index_high">Index, highest first</option>
+                                        <option value="paid">Paid % of expected</option>
+                                    </select>
+                                </label>
+                                <label><span id="cfp-p-minlabel">Min matured claims</span> <input type="number" min="0" step="10" value="0" class="form-control form-control-sm d-inline-block" style="width:90px" id="cfp-p-min" /></label>
+                                <label><input type="search" placeholder="Search…" class="form-control form-control-sm" id="cfp-p-q" /></label>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="card shadow-sm mb-3">
+                        <div class="card-body">
+                            <div class="eyebrow">Performance index</div>
+                            <h6 class="mb-0" id="cfp-p-chart-title"></h6>
+                            <p class="small text-muted" id="cfp-p-chart-sub"></p>
+                            <div class="cfp-chart" id="cfp-p-chart-box"><canvas id="cfp-p-chart"></canvas></div>
+                        </div>
+                    </div>
+
+                    <div class="card shadow-sm mb-3">
+                        <div class="card-body">
+                            <div class="eyebrow">KPIs</div>
+                            <h6 class="mb-0" id="cfp-p-table-title"></h6>
+                            <p class="small text-muted" id="cfp-p-table-sub"></p>
+                            <div class="table-responsive"><table class="table table-sm table-hover num mb-0" id="cfp-p-table"></table></div>
+                            <p class="small text-muted mt-2 mb-0" id="cfp-p-more"></p>
+                        </div>
+                    </div>
+
+                    <div id="cfp-p-drill"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script type="application/json" id="cfp-param-info">@Html.Raw(JsonSerializer.Serialize(Model.Parameters, new JsonSerializerOptions(JsonSerializerDefaults.Web)))</script>
+}
+
+@section Scripts {
+    <script nonce="@Context.Items["CspNonce"]">
+        document.getElementById('cfp-lab')?.addEventListener('change', function () { this.form.submit(); });
+    </script>
+    @if (Model.Lab is not null)
+    {
+        <script src="~/js/cash-forecast.js" asp-append-version="true" nonce="@Context.Items["CspNonce"]"></script>
+        <script src="~/js/cash-forecast-performance.js" asp-append-version="true" nonce="@Context.Items["CspNonce"]"></script>
+    }
+}

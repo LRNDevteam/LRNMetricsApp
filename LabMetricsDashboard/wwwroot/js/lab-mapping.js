@@ -9,9 +9,39 @@
     const typeLabels = Object.fromEntries([...$('lm-type').options].map(o => [o.value, o.text]));
     const statusColors = { Active: 'success', PendingApproval: 'warning', Rejected: 'danger' };
     const modal = new bootstrap.Modal($('lm-modal'));
-    const auditPageSize = 50;
+    let auditPageSize = 50;
     let auditPage = 1;
     let mappingRequest = 0;
+
+    // ── Paging (Mapping and Version history page in the browser; Audit log pages on the server) ──
+    // Rows are hidden, not rebuilt, so values typed in edit mode on other pages are kept.
+    const paging = {
+        fields: { page: 1, size: 50, rows: [] },
+        versions: { page: 1, size: 10, rows: [] }
+    };
+
+    function showPage(name, noun) {
+        const state = paging[name];
+        const rows = state.rows;
+        const pages = Math.max(1, Math.ceil(rows.length / state.size));
+        state.page = Math.min(Math.max(1, state.page), pages);
+        const start = (state.page - 1) * state.size;
+        rows.forEach((r, i) => r.classList.toggle('d-none', i < start || i >= start + state.size));
+        $(`lm-${name}-info`).textContent = rows.length
+            ? `Showing ${start + 1}–${Math.min(start + state.size, rows.length)} of ${rows.length} ${noun}` : '';
+        window.renderTablePager($(`lm-${name}-pager`), state.page, pages, p => {
+            state.page = p;
+            showPage(name, noun);
+            if (name === 'fields' && editing) checkEdits();   // keeps "first on page N" current
+        });
+        $(`lm-${name}-wrap`).scrollTop = 0;
+    }
+
+    /** The page of the mapping table a row is on, or 0 when the search hides it. */
+    const fieldPageOf = row => {
+        const at = paging.fields.rows.indexOf(row);
+        return at < 0 ? 0 : Math.floor(at / paging.fields.size) + 1;
+    };
 
     const esc = v => String(v ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
     const when = v => v ? new Date(v).toLocaleString() : '';
@@ -77,6 +107,10 @@
         $('lm-fields').innerHTML = emptyRow(5, 'Loading...');
         $('lm-versions').innerHTML = emptyRow(7, 'Loading...');
         $('lm-active').textContent = '';
+        paging.fields.rows = [];
+        paging.versions.rows = [];
+        showPage('fields', 'columns');
+        showPage('versions', 'versions');
 
         let data;
         try {
@@ -90,6 +124,7 @@
         if (request !== mappingRequest) return; // another lab was picked while this one loaded
 
         current = data;
+        paging.fields.page = 1;
         $('lm-active').textContent = data.active
             ? `Version ${data.active.versionNo}, saved by ${data.active.createdBy} on ${when(data.active.createdOn)}`
             : 'No active version';
@@ -113,7 +148,7 @@
             <td>${f.aliases.map(a => `<span class="badge text-bg-light border me-1">${esc(a)}</span>`).join('')}</td>
             <td>${esc(f.dataType)}</td>
             <td>${f.required ? 'Yes' : ''}</td>`}</tr>`).join('') || emptyRow(5, 'This mapping has no columns.');
-        filterFields();
+        filterFields(true);   // switching edit mode on or off stays on the same page
         updateEditButtons();
     }
 
@@ -186,6 +221,7 @@
         })));
 
         let problems = 0;
+        let firstProblemPage = 0;
         rows.forEach(({ row, field, edit, changed }) => {
             let problem = '';
             if (!edit.sourceHeader) problem = 'The Excel column cannot be blank.';
@@ -198,7 +234,10 @@
             const input = row.querySelector('[data-f="header"]');
             input.classList.toggle('is-invalid', !!problem);
             row.querySelector('[data-problem]').textContent = problem;
-            if (problem) problems++;
+            if (problem) {
+                problems++;
+                if (!firstProblemPage) firstProblemPage = fieldPageOf(row) || -1;
+            }
 
             const renamed = !isLis() && edit.sourceHeader && norm(edit.sourceHeader) !== norm(field.sourceHeader);
             const hint = row.querySelector('[data-hint]');
@@ -209,7 +248,10 @@
 
         const changedCount = rows.filter(r => r.changed).length;
         $('lm-review').disabled = changedCount === 0 || problems > 0;
-        $('lm-edit-note').textContent = problems ? `${problems} problem(s) to fix`
+        // A problem can sit on another page (or be hidden by the search): say where.
+        const where = firstProblemPage === -1 ? ' (hidden by the search)'
+            : firstProblemPage && firstProblemPage !== paging.fields.page ? ` (first on page ${firstProblemPage})` : '';
+        $('lm-edit-note').textContent = problems ? `${problems} problem(s) to fix${where}`
             : changedCount ? `${changedCount} column(s) changed` : 'No changes yet';
         $('lm-edit-note').classList.toggle('text-danger', problems > 0);
         return rows;
@@ -289,6 +331,9 @@
             <td>${esc(v.approvedBy)}${v.approvedOn ? `<div class="small text-muted">${when(v.approvedOn)}</div>` : ''}</td>
             <td><button class="btn btn-sm btn-outline-secondary" type="button" data-view="${v.versionId}">View JSON</button></td></tr>`).join('')
             || emptyRow(7, 'No versions yet.');
+        paging.versions.page = 1;
+        paging.versions.rows = [...$('lm-versions').rows].filter(r => r.cells.length > 1);
+        showPage('versions', 'versions');
 
         const options = versions.map(v => `<option value="${v.versionId}">Version ${v.versionNo}</option>`).join('');
         $('lm-from').innerHTML = $('lm-to').innerHTML = options;
@@ -296,17 +341,19 @@
         $('lm-compare').classList.toggle('d-none', versions.length < 2);
     }
 
-    function filterFields() {
+    function filterFields(keepPage) {
+        if (keepPage !== true) paging.fields.page = 1;
         const term = $('lm-search').value.trim().toLowerCase();
         const rows = [...$('lm-fields').rows].filter(r => r.cells.length > 1);
-        let shown = 0;
-        rows.forEach(r => {
+        const matched = rows.filter(r => {
             const text = r.textContent + ' ' + [...r.querySelectorAll('input:not([type="checkbox"])')].map(i => i.value).join(' ');
             const match = !term || text.toLowerCase().includes(term);
-            r.classList.toggle('d-none', !match);
-            if (match) shown++;
+            if (!match) r.classList.add('d-none');
+            return match;
         });
-        $('lm-count').textContent = term ? `${shown} of ${rows.length} columns` : `${rows.length} columns`;
+        paging.fields.rows = matched;
+        showPage('fields', 'columns');
+        $('lm-count').textContent = term ? `${matched.length} of ${rows.length} columns` : `${rows.length} columns`;
     }
 
     async function viewVersion(id) {
@@ -359,9 +406,14 @@
             <td>${a.versionNo}</td><td>${esc(a.action)}</td><td>${esc(a.fieldKey)}</td><td>${esc(a.propertyName)}</td>
             <td>${esc(a.oldValue)}</td><td>${esc(a.newValue)}</td><td>${esc(a.changedBy)}</td></tr>`).join('')
             || emptyRow(10, 'No changes match these filters.');
-        $('lm-audit-info').textContent = `Page ${auditPage} of ${pages}, ${data.total} entries`;
-        $('lm-prev').disabled = auditPage <= 1;
-        $('lm-next').disabled = auditPage >= pages;
+        const first = (auditPage - 1) * auditPageSize;
+        $('lm-audit-info').textContent = data.total
+            ? `Showing ${first + 1}–${Math.min(first + auditPageSize, data.total)} of ${data.total} entries` : '';
+        window.renderTablePager($('lm-audit-pager'), auditPage, pages, p => {
+            auditPage = p;
+            run(loadAudit);
+        });
+        $('lm-audit-wrap').scrollTop = 0;
     }
 
     // ── Events ─────────────────────────────────────────────────────────────────
@@ -386,8 +438,22 @@
 
     $('lm-audit-tab').addEventListener('shown.bs.tab', () => run(loadAudit));
     $('lm-audit-form').addEventListener('submit', e => { e.preventDefault(); auditPage = 1; run(loadAudit); });
-    $('lm-prev').addEventListener('click', () => { auditPage--; run(loadAudit); });
-    $('lm-next').addEventListener('click', () => { auditPage++; run(loadAudit); });
+    $('lm-audit-size').addEventListener('change', e => {
+        auditPageSize = Number(e.target.value) || 50;
+        auditPage = 1;
+        run(loadAudit);
+    });
+    $('lm-fields-size').addEventListener('change', e => {
+        paging.fields.size = Number(e.target.value) || 50;
+        paging.fields.page = 1;
+        showPage('fields', 'columns');
+        if (editing) checkEdits();
+    });
+    $('lm-versions-size').addEventListener('change', e => {
+        paging.versions.size = Number(e.target.value) || 10;
+        paging.versions.page = 1;
+        showPage('versions', 'versions');
+    });
     $('lm-export').addEventListener('click', () => {
         const params = auditParams();
         params.set('timeZone', Intl.DateTimeFormat().resolvedOptions().timeZone);

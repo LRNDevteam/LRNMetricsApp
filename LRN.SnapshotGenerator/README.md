@@ -315,6 +315,44 @@ status, tokens and failed checks. It writes no database rows. It sends the page'
 Foundry deployment, as the weekly run will, and its output names payers, clinics and providers with their figures:
 keep it on the server or in the team's secure share.
 
+## Weekly Cash Forecast workbook
+
+Plan: [`docs/Forecasting_Summary/Cash_Forecast_Plan.md`](../docs/Forecasting_Summary/Cash_Forecast_Plan.md), Part 13.
+
+A third worker (`CashForecast/`) stores each enabled lab's Cash Forecast workbook once per weekly load, in that
+week's run:
+
+```
+<container>/<Lab>/<RunId>_<WeekRange>_CASHFORECAST.xlsx
+dbo.ReportSnapshotFile: ReportCode CASHFORECAST, ResultSetName Workbook, RowCount = claims in the forecast,
+                        SchemaJson = as-of, expected total, back-test, mapping version (CashForecastWeeklyInfo)
+dbo.ReportsWorkflowTracker: ReportName "Cash Forecast", Success / Failed, Remarks = the week's figures
+```
+
+- **What:** the workbook of LRN Metrics' Cash Forecast page (**Download > Excel workbook**). It is built by the same
+  code (`CashForecastWorkbookBuilder`) at the lab's default as-of with no what-ifs, the default back-test and
+  Performance view, and **never the Claim detail sheet**.
+- **When:** every `CashForecastWeekly:PollMinutes`. The forecast reads the lab's live database, not a Parquet
+  snapshot, so only the week the lab holds now can be built. Each poll reads the newest RunId in the lab's
+  `ClaimLevelData` (as the Production Report does). It builds that run once the master file processor has indexed it
+  in `dbo.ReportSnapshotRun` and it is no longer InProgress, if the run has no workbook yet. A week whose load was
+  replaced before a poll saw it is not built later.
+- **New load during a build:** if the lab's RunId changes while the workbook is built, nothing is stored; the next
+  poll builds the new week.
+- **Which labs:** a file in `Labs\` (for the LabId), `"EnableCashForecast": true` in the lab's LRN Metrics config
+  (`ReportWorker:LabConfigFolder`, read at service start), and the Cash Forecast mapping marked ready
+  (`LRNMaster.dbo.CashForecastLabConfig.IsEnabled`, read on every poll).
+- **Failures:** logged and written to the tracker as Failed; retried on the next poll, up to `MaxAttempts` per run
+  until the service restarts.
+- **Memory:** each build reads the lab once into its own cache, which is dropped when the build ends.
+- **Try one pass:** `LRN.SnapshotGenerator.exe --cashforecast-once | Out-String` prints one line per lab (ignores the
+  master switch; the lab switches apply). `--once` also runs it when `CashForecastWeekly:Enabled` is true.
+- **Access:** read-only SELECTs on the lab database (`ClaimLevelData`, `LineLevelData`, `ARWB_Claim`) with its
+  connection string, and SELECT on `dbo.CashForecastLabConfig` and `dbo.FeeSchedule` with `DefaultConnection`.
+- **Tracker name:** `Database/CashForecast/LRNMaster/04_CashForecast_ReportType.sql` adds "Cash Forecast" to
+  `dbo.ReportTypeMaster`; until then the tracker write is only logged as a warning.
+- **In LRN Metrics:** the Cash Forecast page's **Download** menu lists the lab's last 8 stored workbooks.
+
 ## Per-lab configuration: `Labs\<LabKey>.json`
 
 ```json
@@ -371,6 +409,8 @@ have in LRN Metrics is logged as "not available". Set that report's `Enabled` to
   No database or storage needed.
 - `LRN.SnapshotGenerator.exe --once`: one tracker poll and every pending upload request, not waiting for
   requests to settle, then exits. Use it to test a lab without waiting.
+- `LRN.SnapshotGenerator.exe --cashforecast-once`: one Cash Forecast pass, one line per lab (see "Weekly Cash
+  Forecast workbook"). Exit code 1 when a lab's build failed.
 - `LRN.SnapshotGenerator.exe --ai-check`: three small calls to the Foundry deployment with no lab data; confirms
   the key, the endpoint and both Revenue Analysis schemas. Uses a few thousand tokens.
 - `LRN.SnapshotGenerator.exe --generate <page.html.gz | page.snapshot.json> [out.json]`: the AI Key Insights for one
