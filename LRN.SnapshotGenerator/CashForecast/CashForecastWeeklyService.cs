@@ -209,7 +209,7 @@ public sealed class CashForecastWeeklyService
         using (var cache = new MemoryCache(new MemoryCacheOptions()))
         {
             var service = new CashForecastService(_configs, new CashForecastSourceCache(cache, _scopes), cache,
-                _loggers.CreateLogger<CashForecastService>());
+                _loggers.CreateLogger<CashForecastService>(), new CashForecastPayerGroupSource(cache, _scopes));
             built = await CashForecastWorkbookBuilder.BuildAsync(service, lab.LabKey, labEnabled: true, asOf: null, overrides: null,
                 backtestAsOf: null, performance: null, includeClaimDetail: false, refresh: true, ct);
         }

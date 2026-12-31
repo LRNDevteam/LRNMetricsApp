@@ -31,6 +31,14 @@
     </form>
 </div>
 
+@if (Model.NewPayers > 0)
+{
+    <div class="alert alert-info py-2 small">
+        <i class="bi bi-bell"></i> <strong>@Model.NewPayers.ToString("N0") new payer@(Model.NewPayers == 1 ? " was" : "s were") grouped automatically</strong>
+        and wait for an admin to check them.
+        <a asp-controller="CashForecastAdmin" asp-action="Index" asp-route-tab="grouping" asp-route-show="new">Review them under Admin &gt; Forecasting Summary, Payer grouping</a>.
+    </div>
+}
 @if (Model.SetupError is not null)
 {
     <div class="alert alert-warning">@Model.SetupError</div>

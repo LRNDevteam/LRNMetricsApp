@@ -35,6 +35,31 @@ public class ForecastQueriesTests(GoldenFixture g)
         Assert.True(lab.AsOfFromData);
         Assert.Equal(ForecastEngine.LastDataDate(lab.Claims), lab.DefaultAsOf);
         Assert.DoesNotContain("cpt", lab.Dimensions);
+        Assert.False(lab.ClaimIssues.ContainsKey(Standardiser.IssueFutureDated));
+    }
+
+    /// <summary>PNC had 8 check dates in 2049: the blank as-of became 12/31/2049 and the whole forecast $0.</summary>
+    [Fact]
+    public void Dates_after_today_are_ignored_for_the_as_of()
+    {
+        var cfg = LabForecastConfig.Parse(g.Config.ToJson());
+        cfg.AsOf = null;
+        var rows = CsvTable.ReadFile(Golden.Path("sample_claims.csv"));
+        var all = PreparedLab.Create("Sample", rows, [], cfg);
+        var today = all.DefaultAsOf.AddDays(-30);               // "today" before the last dates in the data
+
+        var lab = PreparedLab.Create("Sample", rows, [], cfg, today: today);
+        var later = ForecastEngine.FutureDated(lab.Claims, today);
+        Assert.True(later > 0);
+        Assert.True(lab.DefaultAsOf <= today);
+        Assert.Equal(lab.Claims.SelectMany(c => new[] { c.Dos, c.PaymentDate ?? DateOnly.MinValue }).Where(d => d <= today).Max(), lab.DefaultAsOf);
+        Assert.Equal(later, lab.ClaimIssues[Standardiser.IssueFutureDated]);
+        Assert.Equal(later, lab.FutureDatedClaims);
+
+        // A configured as-of is used as it is, and no issue is listed.
+        var fixedLab = PreparedLab.Create("Sample", rows, [], g.Config, today: today);
+        Assert.Equal(g.AsOf, fixedLab.DefaultAsOf);
+        Assert.False(fixedLab.ClaimIssues.ContainsKey(Standardiser.IssueFutureDated));
     }
 
     [Fact]

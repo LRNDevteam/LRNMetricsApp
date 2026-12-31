@@ -1,0 +1,281 @@
+@model LabMetricsDashboard.Models.CashForecastAdminViewModel
+@using System.Text.Json
+@{
+    ViewData["Title"] = "Forecasting Summary";
+    var s = Model.Settings;
+    var grouping = Model.Tab == "grouping";
+    var web = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+}
+
+<div class="d-flex justify-content-between align-items-start mb-3 flex-wrap gap-2">
+    <div>
+        <h4 class="mb-0"><i class="bi bi-diagram-3"></i> Forecasting Summary</h4>
+        <small class="text-muted">
+            How the cash forecast finds each claim's expected payment: the calculation settings of each lab, and the payer groups shared by all labs.
+        </small>
+    </div>
+</div>
+
+@Html.AntiForgeryToken()
+
+@if (Model.NewPayers > 0)
+{
+    <div class="alert alert-info py-2 small d-flex align-items-center gap-2 flex-wrap">
+        <i class="bi bi-bell"></i>
+        <span><strong>@Model.NewPayers.ToString("N0") new payer@(Model.NewPayers == 1 ? " was" : "s were") grouped automatically</strong>
+            when first seen in a lab's data. Check them, then confirm or move them.</span>
+        <a class="btn btn-sm btn-outline-primary ms-auto" asp-action="Index" asp-route-lab="@Model.Lab" asp-route-tab="grouping" asp-route-show="new">Review new payers</a>
+    </div>
+}
+
+<div id="fs-alerts"></div>
+
+<ul class="nav nav-tabs small" role="tablist">
+    <li class="nav-item"><button class="nav-link @(grouping ? "" : "active")" data-bs-toggle="tab" data-bs-target="#fs-tab-settings" type="button">Calculation settings</button></li>
+    <li class="nav-item">
+        <button class="nav-link @(grouping ? "active" : "")" data-bs-toggle="tab" data-bs-target="#fs-tab-grouping" type="button">
+            Payer grouping
+            @if (Model.NewPayers > 0) { <span class="badge bg-info text-dark">@Model.NewPayers</span> }
+        </button>
+    </li>
+</ul>
+
+<div class="tab-content border border-top-0 bg-white p-3 mb-4">
+
+    @* ------------------------------------------------------------------ tab 1 *@
+    <div class="tab-pane fade @(grouping ? "" : "show active")" id="fs-tab-settings" role="tabpanel">
+        <form method="get" asp-action="Index" class="d-flex gap-2 align-items-center mb-3" id="fs-lab-form">
+            <input type="hidden" name="tab" value="settings" />
+            <label for="fs-lab" class="small fw-bold mb-0">Lab</label>
+            <select id="fs-lab" name="lab" class="form-select form-select-sm" style="max-width:260px">
+                @foreach (var l in Model.Labs)
+                {
+                    <option value="@l" selected="@(l == Model.Lab)">@l</option>
+                }
+            </select>
+            @if (Model.Lab is not null)
+            {
+                <a class="btn btn-outline-secondary btn-sm text-nowrap" asp-controller="CashForecastConfig" asp-action="Index" asp-route-lab="@Model.Lab">
+                    <i class="bi bi-sliders"></i> Mapping
+                </a>
+                <a class="btn btn-outline-secondary btn-sm text-nowrap" asp-controller="CashForecast" asp-action="Index" asp-route-lab="@Model.Lab">
+                    <i class="bi bi-cash-coin"></i> Forecast page
+                </a>
+            }
+        </form>
+
+        @if (Model.ConfigError is not null)
+        {
+            <div class="alert alert-warning">@Model.ConfigError</div>
+        }
+        else if (Model.Lab is null)
+        {
+            <div class="alert alert-info">No lab has a database connection configured.</div>
+        }
+        else if (Model.Stored is null || s is null)
+        {
+            <div class="alert alert-info">
+                @Model.Lab has no Cash Forecast configuration yet. Set it up under
+                <a asp-controller="CashForecastConfig" asp-action="Index" asp-route-lab="@Model.Lab">Master Values &gt; Cash Forecast Mapping</a> first.
+            </div>
+        }
+        else
+        {
+            <div id="fs-settings" data-lab="@Model.Lab" data-version="@Model.Stored.Version"
+                 data-save-url="@Url.Action("SaveSettings")" data-status-url="@Url.Action("StatusValues")">
+                <div class="small mb-3">
+                    <span class="badge bg-primary" id="fs-version">Config version @Model.Stored.Version</span>
+                    <span class="text-muted">saved @Model.Stored.UpdatedOn.ToLocalTime().ToString("MM/dd/yyyy hh:mm tt")@(string.IsNullOrWhiteSpace(Model.Stored.UpdatedBy) ? "" : $" by {Model.Stored.UpdatedBy}")</span>
+                    <span class="badge @(Model.Stored.IsEnabled ? "bg-success" : "bg-light text-dark border") ms-1">Mapping @(Model.Stored.IsEnabled ? "ready" : "not ready")</span>
+                    <span class="text-muted ms-1">Saving here makes a new version of the lab's configuration; the mapping and Mapping ready stay as they are.</span>
+                </div>
+
+                <div class="row g-3">
+                    <div class="col-lg-6">
+                        <label class="form-label small fw-bold mb-1" for="fs-method">Expected payment per claim</label>
+                        <select class="form-select form-select-sm" id="fs-method">
+                            <option value="payer_group_mode">Payer group + CPT: most frequent paid amount, shared payer groups (brief of 12/24)</option>
+                            <option value="group_panel_mode">Forecast payer group + panel + CPT (reporting team's method)</option>
+                            <option value="historical_mode">Payer + panel + CPT, then wider (most frequent paid amount)</option>
+                            <option value="fee_schedule">Fee schedule × units</option>
+                        </select>
+                        <div class="form-text small" id="fs-method-help"></div>
+                    </div>
+                    <div class="col-lg-6">
+                        <label class="form-label small fw-bold mb-1" for="fs-date">Date that places a payment in the lookback</label>
+                        <select class="form-select form-select-sm" id="fs-date">
+                            <option value="dos">Date of Service</option>
+                            <option value="ingested">Claim ingested date (when the claim was loaded)</option>
+                            <option value="received" disabled>Date received (not available yet: it is in the LIS master, which the forecast does not read)</option>
+                        </select>
+                        <div class="form-text small" data-for="payer_group_mode">Used by the payer group + CPT method. The reporting team's method always uses the Date of Service.</div>
+                    </div>
+
+                    <div class="col-sm-4 col-lg-2" data-method="payer_group_mode">
+                        <label class="form-label small fw-bold mb-1" for="fs-weeks">Lookback weeks</label>
+                        <input type="number" min="1" max="520" step="1" class="form-control form-control-sm" id="fs-weeks" placeholder="15" />
+                        <div class="form-text small">Blank = 15. For example 12, 13 or 15.</div>
+                    </div>
+                    <div class="col-sm-4 col-lg-2" data-method="payer_group_mode">
+                        <label class="form-label small fw-bold mb-1" for="fs-min">Minimum payments</label>
+                        <input type="number" min="1" step="1" class="form-control form-control-sm" id="fs-min" placeholder="20" />
+                        <div class="form-text small">Blank = 20. Fewer: the CPT's "Other Payers" amount.</div>
+                    </div>
+                    <div class="col-sm-4 col-lg-2" data-method="group_panel_mode">
+                        <label class="form-label small fw-bold mb-1" for="fs-months">Lookback months</label>
+                        <input type="number" min="1" max="120" step="1" class="form-control form-control-sm" id="fs-months" placeholder="9" />
+                        <div class="form-text small">Blank = 9.</div>
+                    </div>
+                    <div class="col-lg-6">
+                        <div class="form-check mt-4">
+                            <input class="form-check-input" type="checkbox" id="fs-by-reason" />
+                            <label class="form-check-label small" for="fs-by-reason">
+                                <strong>Any write-off reason means written off</strong>, whatever the status (the reporting team's rule for PNC).
+                            </label>
+                        </div>
+                    </div>
+                </div>
+
+                <hr />
+                <div class="d-flex align-items-center gap-2 flex-wrap mb-2">
+                    <span class="small fw-bold">Statuses treated as written off</span>
+                    <span class="small text-muted">A claim with one of these Status, Claim status or line Status values gets no expected payment and shows its write-off reason.</span>
+                </div>
+                <div id="fs-wo-chips" class="d-flex flex-wrap gap-1 mb-2"></div>
+                <div class="d-flex gap-2 flex-wrap mb-2">
+                    <div class="input-group input-group-sm" style="max-width:360px">
+                        <input type="text" class="form-control" id="fs-wo-add" maxlength="200" placeholder="Type a status and press Add" />
+                        <button class="btn btn-outline-secondary" type="button" id="fs-wo-add-btn">Add</button>
+                    </div>
+                    <button type="button" class="btn btn-outline-primary btn-sm" id="fs-status-load"><i class="bi bi-database-check"></i> List the lab's status values</button>
+                    <button type="button" class="btn btn-outline-secondary btn-sm" id="fs-status-refresh" title="Read the lab database again instead of the copy read in the last 30 minutes"><i class="bi bi-arrow-clockwise"></i> Re-read database</button>
+                </div>
+                <div id="fs-status-values" class="mb-3"></div>
+
+                <div class="d-flex gap-2">
+                    <button type="button" class="btn btn-primary btn-sm" id="fs-save"><i class="bi bi-save"></i> Save settings</button>
+                    <span class="small text-muted align-self-center" id="fs-dirty"></span>
+                </div>
+            </div>
+            <script type="application/json" id="fs-settings-json">@Html.Raw(JsonSerializer.Serialize(s, web))</script>
+        }
+    </div>
+
+    @* ------------------------------------------------------------------ tab 2 *@
+    <div class="tab-pane fade @(grouping ? "show active" : "")" id="fs-tab-grouping" role="tabpanel">
+        @if (Model.GroupError is not null)
+        {
+            <div class="alert alert-warning">@Model.GroupError</div>
+        }
+        else
+        {
+            <div id="fs-grouping"
+                 data-members-url="@Url.Action("Members")" data-search-url="@Url.Action("Search")"
+                 data-assign-url="@Url.Action("Assign")" data-confirm-url="@Url.Action("Confirm")"
+                 data-add-url="@Url.Action("AddGroup")" data-from-lab-url="@Url.Action("GroupFromLab")"
+                 data-index-url="@Url.Action("Index", new { lab = Model.Lab, tab = "grouping" })"
+                 data-show="@(Model.ShowNew ? "new" : "")">
+                <div class="small text-muted mb-2">
+                    Payer groups are shared by every lab. The expected payment of a CPT is the most frequent paid amount of the claim's payer group
+                    (labs on the payer group + CPT method). @Model.GroupedPayers.ToString("N0") payers are grouped. A payer not listed counts as "Other Payers".
+                    Payers are grouped automatically by the groups' rules; an admin's move or confirmation is never overwritten.
+                </div>
+                <div class="row g-3">
+                    <div class="col-lg-4">
+                        <table class="table table-sm table-hover align-middle mb-2" id="fs-groups">
+                            <thead class="table-light"><tr><th>Group</th><th class="text-end">Payers</th><th class="text-end" title="Not confirmed by an admin yet">To check</th></tr></thead>
+                            <tbody>
+                                @foreach (var g in Model.Groups)
+                                {
+                                    <tr role="button" data-group="@g.Id" class="@(g.IsActive ? "" : "text-muted")" title="@(g.Description ?? "")">
+                                        <td>
+                                            @g.Name
+                                            @if (!g.IsActive) { <span class="badge bg-light text-dark border">inactive</span> }
+                                            @if (g.NewPayers > 0) { <span class="badge bg-info text-dark" title="New payers grouped automatically">@g.NewPayers new</span> }
+                                        </td>
+                                        <td class="text-end">@g.Payers.ToString("N0")</td>
+                                        <td class="text-end">@(g.ToConfirm == 0 ? "" : g.ToConfirm.ToString("N0"))</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                        <div class="d-flex gap-1 flex-wrap mb-3">
+                            <button type="button" class="btn btn-outline-info btn-sm" data-show="new"><i class="bi bi-bell"></i> New payers (@Model.NewPayers)</button>
+                            <button type="button" class="btn btn-outline-secondary btn-sm" data-show="unconfirmed">Every payer to check</button>
+                        </div>
+
+                        <div class="card mb-3">
+                            <div class="card-body p-2">
+                                <div class="small fw-bold mb-1">Add a group</div>
+                                <input type="text" class="form-control form-control-sm mb-1" id="fs-group-name" maxlength="100" placeholder="Group name" />
+                                <input type="text" class="form-control form-control-sm mb-1" id="fs-group-desc" maxlength="400" placeholder="Description (optional)" />
+                                <button type="button" class="btn btn-outline-primary btn-sm" id="fs-group-add"><i class="bi bi-plus-lg"></i> Add group</button>
+                            </div>
+                        </div>
+
+                        <div class="card">
+                            <div class="card-body p-2">
+                                <div class="small fw-bold mb-1">Group a lab's new payers</div>
+                                <div class="small text-muted mb-1">Reads the lab's claims and groups every payer name not grouped yet (by the rules, else Other Payers), marked new until checked.</div>
+                                <div class="d-flex gap-1">
+                                    <select class="form-select form-select-sm" id="fs-from-lab">
+                                        @foreach (var l in Model.Labs)
+                                        {
+                                            <option value="@l" selected="@(l == Model.Lab)">@l</option>
+                                        }
+                                    </select>
+                                    <button type="button" class="btn btn-outline-primary btn-sm text-nowrap" id="fs-from-lab-btn">Group new payers</button>
+                                </div>
+                                <div id="fs-from-lab-result" class="small mt-1"></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="col-lg-8">
+                        <div class="input-group input-group-sm mb-2">
+                            <span class="input-group-text"><i class="bi bi-search"></i></span>
+                            <input type="search" class="form-control" id="fs-search" maxlength="200" autocomplete="off"
+                                   placeholder="Search payers: BCBS, Aetna, Blue Cross of Texas … (also finds payers through a group's rules)" />
+                        </div>
+                        <div class="d-flex align-items-center gap-2 flex-wrap mb-2">
+                            <strong class="small" id="fs-list-title">Pick a group, search, or show the new payers.</strong>
+                            <span class="small text-muted" id="fs-list-count"></span>
+                            <input type="search" class="form-control form-control-sm ms-auto" id="fs-filter" style="max-width:220px" placeholder="Filter this list" />
+                        </div>
+                        <div class="d-flex align-items-center gap-2 flex-wrap mb-2 p-2 bg-light border rounded">
+                            <span class="small"><span id="fs-selected">0</span> selected</span>
+                            <label class="small mb-0" for="fs-target">Move to</label>
+                            <select class="form-select form-select-sm" id="fs-target" style="max-width:240px">
+                                @foreach (var g in Model.Groups.Where(g => g.IsActive))
+                                {
+                                    <option value="@g.Id">@g.Name</option>
+                                }
+                            </select>
+                            <button type="button" class="btn btn-primary btn-sm" id="fs-move" disabled>Move selected</button>
+                            <button type="button" class="btn btn-outline-success btn-sm" id="fs-confirm" disabled title="Keep their current group and mark it checked">Confirm selected</button>
+                        </div>
+                        <div class="table-responsive" style="max-height:620px;overflow-y:auto">
+                            <table class="table table-sm table-bordered align-middle mb-0" id="fs-members">
+                                <thead class="table-light" style="position:sticky;top:0">
+                                    <tr>
+                                        <th style="width:32px"><input type="checkbox" class="form-check-input" id="fs-all" title="Select every row shown" /></th>
+                                        <th>Payer</th><th>Group</th><th>Grouped by</th><th id="fs-col-extra">Status</th>
+                                    </tr>
+                                </thead>
+                                <tbody></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <script type="application/json" id="fs-groups-json">@Html.Raw(JsonSerializer.Serialize(Model.Groups.Select(g => new { g.Id, g.Name, g.IsActive, g.IsSystem }), web))</script>
+        }
+    </div>
+</div>
+
+@section Scripts {
+    <script nonce="@Context.Items["CspNonce"]">
+        document.getElementById('fs-lab')?.addEventListener('change', function () { this.form.submit(); });
+    </script>
+    <script src="~/js/cash-forecast-admin.js" asp-append-version="true" nonce="@Context.Items["CspNonce"]"></script>
+}

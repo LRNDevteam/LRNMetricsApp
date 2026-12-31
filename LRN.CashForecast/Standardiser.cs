@@ -21,6 +21,8 @@ public static class Standardiser
     public const string IssueBadInsPaid = "invalid ins_paid (treated as 0)";
     public const string IssueBadPaymentDate = "invalid payment_date (treated as blank)";
     public const string IssuePaidNoDate = "paid without payment_date (timing imputed)";
+    /// <summary>Added by PreparedLab, not the standardiser: the claims left out of the as-of default.</summary>
+    public const string IssueFutureDated = "dos or payment date after today (ignored for the as-of date)";
 
     public const string LineIssueUnknownClaim = "line for unknown claim_id (dropped)";
     public const string LineIssueBadExpected = "line expected_amount missing or invalid (treated as 0)";

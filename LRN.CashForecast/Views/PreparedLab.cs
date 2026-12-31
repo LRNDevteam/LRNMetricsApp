@@ -18,8 +18,10 @@ public sealed class PreparedLab
     public required IReadOnlyDictionary<string, int> ClaimIssues { get; init; }
     public required IReadOnlyDictionary<string, int> LineIssues { get; init; }
     public required IReadOnlyList<SourceCheck> Checks { get; init; }
-    /// <summary>Configured as_of, else the latest DOS or payment date in the data.</summary>
+    /// <summary>Configured as_of, else the latest DOS or payment date in the data that is not after today.</summary>
     public required DateOnly DefaultAsOf { get; init; }
+    /// <summary>Claims with a DOS or payment date after today: typos, left out of the as-of default.</summary>
+    public int FutureDatedClaims { get; init; }
     public required bool AsOfFromData { get; init; }
     public required DateOnly LastDataDate { get; init; }
     public required DateOnly FirstDos { get; init; }
@@ -28,8 +30,10 @@ public sealed class PreparedLab
 
     /// <summary>Standardises raw rows (from <see cref="SourceMapper"/> or a CSV) under <paramref name="cfg"/>.</summary>
     /// <exception cref="InvalidOperationException">The configuration is invalid or no claim could be read.</exception>
+    /// <param name="today">Dates after it are ignored for the as-of default (blank = the server's date).</param>
     public static PreparedLab Create(string lab, IEnumerable<IReadOnlyDictionary<string, string?>> claimRows,
-        IEnumerable<IReadOnlyDictionary<string, string?>> lineRows, LabForecastConfig cfg, IReadOnlyList<SourceCheck>? checks = null)
+        IEnumerable<IReadOnlyDictionary<string, string?>> lineRows, LabForecastConfig cfg, IReadOnlyList<SourceCheck>? checks = null,
+        DateOnly? today = null)
     {
         var errors = cfg.Validate();
         if (errors.Count > 0)
@@ -37,19 +41,25 @@ public sealed class PreparedLab
         var std = Standardiser.Standardise(claimRows, cfg);
         if (std.Claims.Count == 0) throw new InvalidOperationException("No claims could be read from the lab's data.");
         var lines = Standardiser.StandardiseLines(lineRows, std.Claims);
-        var last = ForecastEngine.LastDataDate(std.Claims);
+        var notAfter = today ?? DateOnly.FromDateTime(DateTime.Today);
+        var last = ForecastEngine.LastDataDate(std.Claims, notAfter);
         var configured = cfg.AsOfDate();
+        var future = ForecastEngine.FutureDated(std.Claims, notAfter);
+        var issues = std.Issues;
+        if (future > 0 && configured is null)
+            issues = new Dictionary<string, int>(std.Issues) { [Standardiser.IssueFutureDated] = future };
         return new PreparedLab
         {
             Lab = lab, Config = cfg, BaseParams = cfg.ResolveParams(), Claims = std.Claims, Lines = lines.Lines,
-            ClaimIssues = std.Issues, LineIssues = lines.Issues, Checks = checks ?? [],
+            ClaimIssues = issues, LineIssues = lines.Issues, Checks = checks ?? [],
+            FutureDatedClaims = future,
             DefaultAsOf = configured ?? last, AsOfFromData = configured is null, LastDataDate = last,
             FirstDos = std.Claims.Min(c => c.Dos), Dimensions = AvailableDimensions(std.Claims, lines.Lines),
         };
     }
 
-    public static PreparedLab Create(string lab, SourceLoad load, LabForecastConfig cfg) =>
-        Create(lab, load.ClaimRows, load.LineRows, cfg, load.Checks);
+    public static PreparedLab Create(string lab, SourceLoad load, LabForecastConfig cfg, DateOnly? today = null) =>
+        Create(lab, load.ClaimRows, load.LineRows, cfg, load.Checks, today);
 
     /// <summary>
     /// Reference availableDimensions: a claim dimension is offered when at least one claim has a value

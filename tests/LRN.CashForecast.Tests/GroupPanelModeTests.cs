@@ -89,6 +89,20 @@ public class GroupPanelModeTests
     }
 
     [Fact]
+    public void A_blank_as_of_ignores_dates_after_today_when_learning_the_amounts()
+    {
+        // Live PNC: 8 claims with a CheckDate of 12/31/2049 made the blank as-of 2049, so no payment fell in the
+        // 9-month window and every expected amount was 0.
+        var cfg = Cfg();
+        cfg.AsOf = "";
+        var h = Paid("Aetna", 3, "50", check: "2026-12-10").Concat(Paid("Aetna", 1, "50", check: "2049-12-31"));
+        var hl = h.ToList();
+        var s = SourceMapper.Map(hl.Select(x => x.C).Append(Claim("Aetna", id: "OPEN")), hl.Select(x => x.L).Append(Line("OPEN")),
+            new Dictionary<string, decimal>(), cfg, false, today: A);
+        Assert.Equal(50, Expected(s, "OPEN"));
+    }
+
+    [Fact]
     public void Small_payers_share_all_other_paying_payers_and_its_amount()
     {
         var h = Paid("Aetna", 3, "50").Concat(Paid("Tiny Plan", 1, "40")).Concat(Paid("Other Plan", 2, "30"));

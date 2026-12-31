@@ -60,23 +60,44 @@ public sealed class CashForecastService : ICashForecastService
     private readonly ICashForecastSourceCache _source;
     private readonly IMemoryCache _cache;
     private readonly ILogger<CashForecastService> _logger;
+    private readonly ICashForecastPayerGroupSource? _payerGroups;
 
+    /// <param name="payerGroups">The shared payer groups, read only for a lab whose method is payer_group_mode.</param>
     public CashForecastService(ICashForecastConfigRepository configs, ICashForecastSourceCache source, IMemoryCache cache,
-        ILogger<CashForecastService> logger)
+        ILogger<CashForecastService> logger, ICashForecastPayerGroupSource? payerGroups = null)
     {
         _configs = configs;
         _source = source;
         _cache = cache;
         _logger = logger;
+        _payerGroups = payerGroups;
     }
 
     private static MemoryCacheEntryOptions Entry => new() { SlidingExpiration = Sliding };
+
+    /// <summary>
+    /// The payer groups a config prices with: only payer_group_mode uses them, so every other lab is unchanged and
+    /// does not depend on the payer-group tables. Their version goes in the cache key, so regrouping on Admin &gt;
+    /// Forecasting Summary changes the forecast at the next run.
+    /// </summary>
+    internal static async Task<LRN.CashForecast.Source.PayerGroupMap?> PayerGroupsForAsync(
+        LabForecastConfig config, ICashForecastPayerGroupSource? source, CancellationToken ct)
+    {
+        if (config.ExpectedAmountMethodOrDefault != LabForecastConfig.ExpectedPayerGroupMode || source is null) return null;
+        try { return (await source.GetAsync(ct)).Map; }
+        catch (Microsoft.Data.SqlClient.SqlException ex) when (ex.Number == 208)
+        {
+            throw new CashForecastRequestException("The payer groups are not installed. Run Database/CashForecast/LRNMaster/02_CashForecast_PayerGroups.sql on LRNMaster.");
+        }
+    }
 
     public async Task<CashForecastLabContext> GetLabAsync(string labName, bool refresh, CancellationToken ct)
     {
         var stored = await _configs.GetAsync(labName, ct) ?? throw new CashForecastNotConfiguredException(labName);
         var data = await _source.GetAsync(labName, refresh, ct);
-        var key = $"CashForecast:Lab:{labName.ToUpperInvariant()}:{data.ReadAtUtc.Ticks}:v{stored.Version}";
+        var groups = await PayerGroupsForAsync(stored.Config, _payerGroups, ct);
+        var key = $"CashForecast:Lab:{labName.ToUpperInvariant()}:{data.ReadAtUtc.Ticks}:v{stored.Version}"
+            + (groups is null ? "" : ":pg" + groups.Version);
         if (_cache.TryGetValue(key, out CashForecastLabContext? hit) && hit is not null) return hit;
 
         var gate = Gates.GetOrAdd(labName, _ => new SemaphoreSlim(1, 1));
@@ -86,7 +107,7 @@ public sealed class CashForecastService : ICashForecastService
             if (_cache.TryGetValue(key, out hit) && hit is not null) return hit;
             var sw = System.Diagnostics.Stopwatch.StartNew();
             PreparedLab prepared;
-            try { prepared = PreparedLab.Create(labName, data.Map(stored.Config), stored.Config); }
+            try { prepared = PreparedLab.Create(labName, data.Map(stored.Config, groups), stored.Config); }
             catch (InvalidOperationException ex) { throw new CashForecastRequestException(ex.Message); }
             _logger.LogInformation("Cash forecast: prepared {Lab} (config v{Version}, {Claims} claims) in {Ms} ms.",
                 labName, stored.Version, prepared.Claims.Count, sw.ElapsedMilliseconds);

@@ -39,7 +39,7 @@ nothing to users until a lab is switched on (section 5). The weekly workbook is 
 - [ ] Commit the developer package itself (`Cash_Forecast_Developer_Package/*.csv, *.json`).
       `tests/LRN.CashForecast.Tests` links the golden files from there, so the tests do not build without it.
       The walkthrough `.mp4` (41 MB) is optional; leave it out if the repo should stay small.
-- [ ] `dotnet test tests/LRN.CashForecast.Tests`: all tests pass (241 at the time of writing).
+- [ ] `dotnet test tests/LRN.CashForecast.Tests`: all tests pass (243 at the time of writing).
 - [ ] LRNMaster compatibility level is 130 or higher (the scripts use `ISJSON` and `OPENJSON`):
       `SELECT compatibility_level FROM sys.databases WHERE name = 'LRNMaster';`
 
@@ -74,7 +74,16 @@ LRNMaster (compatibility level 130 or higher; it is 160):
       appears in the menu only for a lab with `EnableCashForecast` (section 5), so running it now is safe. Change the
       roles afterwards in Admin > Role Menu Mapping if needed; a re-run does not undo that.
 - [ ] `04_CashForecast_ReportType.sql`. Expect `1 report type(s) inserted` (0 on a re-run).
-- [ ] Skip `05_CashForecast_AdminMenu.sql` until the build with Admin > Forecasting Summary is deployed.
+- [ ] `05_CashForecast_AdminMenu.sql` (Admin > Forecasting Summary): run it **after** the web app build of section 4 is
+      deployed (the build of 2026-12-31 or later has the screen). Before that the menu row opens a 404. If it was run
+      early, hide the row until then: `UPDATE dbo.MenuItems SET IsDeleted = 1 WHERE ControllerName = N'CashForecastAdmin';`
+      (running 05 again shows it again, with the same roles). Then check the screen as an admin:
+  1. **Calculation settings**: pick PNC; the method is the reporting team's, 9 months, any write-off reason. Press
+     **List the lab's status values** to see the Status values; save only if something should change (a new config version).
+  2. **Payer grouping**: about 4,272 payers are grouped. Search "BCBS" (Blue Cross / Anthem payers too) and "Aetna".
+     Pick PNC under **Group a lab's new payers** to group PNC's payers not in the Lab Insurance Master (they are marked
+     new until confirmed; PNC's forecast does not use the shared groups, so this changes no PNC number).
+  3. As a Lab Admin or Lab User, `/lrnAnalytics/CashForecastAdmin` is refused.
 
 PNC:
 

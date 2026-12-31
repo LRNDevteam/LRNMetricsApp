@@ -105,8 +105,8 @@ the history; groups shared, settings per lab; ties → the most recently posted 
 | Payer groups: 17 groups, 145 rules (from the Payer Matching Engine's families plus Medicare, Medicaid, Tricare / VA, Workers Comp, Self Pay); `usp_CashForecastPayerGroup_AutoAssign` is insert-only | ☑ 2026-12-29. PNC's 350 payers: Other Payers keeps 146 small payers, 3,060 of 150,142 claims |
 | PNC config: every ClaimStatus, PayerType and AR Workbench queue mapped; the four "Written Off" statuses | ☑ 2026-12-29. `PncSetupConfigTests` parses and validates the script's JSON |
 | Reader: optional columns read only when present (PNC has no PanelType); claim Status, WriteOffReason, InsertedDateTime, line Status, PaymentPostedDate now read | ☑ 2026-12-29. Checked read-only on PNC; `CashForecastSourceSqlTests` |
-| Dashboard: load the payer groups, pass them to the engine, version in the cache key, auto-assign a lab's new payers | ◐ not started. Until then `payer_group_mode` sees every payer as Other Payers. PNC no longer waits for it: since 2026-12-30 it uses `group_panel_mode` (below) |
-| Admin > Forecasting Summary (tab 1 settings, tab 2 grouping with search suggestions, multi-assign, new-payer notice) | ◐ not started (menu row script `05` is ready) |
+| Dashboard: load the payer groups, pass them to the engine, version in the cache key, auto-assign a lab's new payers | ☑ 2026-12-31. `CashForecastPayerGroups.cs` (repository, snapshot + version, search, 5-minute cache dropped on every change); read only for `payer_group_mode` labs (page, mapping review, weekly workbook). New payers are grouped from a lab's data with the screen's **Group new payers** button (the Master File Processor hook, below, is still to do). PNC uses `group_panel_mode` (below), so its numbers do not depend on the groups |
+| Admin > Forecasting Summary (tab 1 settings, tab 2 grouping with search suggestions, multi-assign, new-payer notice) | ☑ 2026-12-31. `CashForecastAdminController` (full admins only), `Views/CashForecastAdmin`, `cash-forecast-admin.js`. Tab 1: method, lookback date / weeks / months, minimum payments, write-off statuses picked from the lab's Status / Claim status / line Status values, write-off by reason; saved as a new config version (Mapping ready kept). Tab 2: groups with payer counts, search by name and through a group's rules (BCBS → every Blue Cross / Anthem payer; Aetna → Meritain, Coventry), select many → move or confirm, add a group, group a lab's new payers; notice with a link here and on the mapping screen. `CashForecastAdminTests` (25); SQL run on a scratch LocalDB (seed, auto-assign, move, confirm, admin move kept, duplicate / unknown group refused, audit) and dropped |
 | Page: the demo's Assumptions filters regenerate the report; settings in use shown; "No expected payment" section; write-off reason in the workbook | ◐ not started |
 | Master File Processor: call the auto-assign procedure with each load's payer names | ◐ not started |
 | Before / after for a few PNC claims | ◐ after the dashboard wiring |
@@ -144,6 +144,18 @@ our engine closes by status ($0 either way). Our earlier PNC config gave $1,311,
 
 Still different by design: the reporting team shows drafts and missing info as their own classes; we count them under
 "Denial being worked" (same 50% share, same total).
+
+**As-of fix (2026-12-31).** On the live PNC data the page showed $0 everywhere: 8 claims have a CheckDate of 12/31/2049, and the
+blank as-of took the latest date in the data, so nothing was in the 9-month history. The as-of default now ignores dates after
+today (the page lists the claims as "dos or payment date after today"); PNC's becomes 12/24/2026. A configured as_of is unchanged.
+`ForecastQueriesTests.Dates_after_today_are_ignored_for_the_as_of`.
+Second half of the fix (2026-12-31): `SourceMapper.Map` picks its own as-of for learning the expected amounts and still took
+2049, so every amount was 0 (6,037 open claims "no expected amount", $0 forecast). It now ignores dates after today too
+(`GroupPanelModeTests.A_blank_as_of_ignores_dates_after_today_when_learning_the_amounts`). Run on the live PNC database
+(150,142 claims, read only): as of 12/24/2026, 13-week total **$1,264,207.33** (open billed $191,543, denials $53,116 before
+the 50% share, recent tests $139,414, future tests $906,692; 46,611 history claims, yield 0.93066). As of 12/17/2026 on today's
+data: $1,193,990.42; future tests ($902,849) and denials match the reporting team's run, open billed is $50K lower because
+claims paid in the week to 12/24 (about $45K) are closed in today's data.
 
 Decisions to confirm: (1) PNC follows the reporting team (9 months, forecast groups + panel, no 20-payment minimum), not the
 2026-12-24 brief's 15 weeks / shared groups / 20 payments; switching back is one config value. (2) Carelon stays at $0

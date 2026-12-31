@@ -8,7 +8,7 @@
   // LisInsight / ProductionInsight / CollectionInsight: the reports' Key Insights, captured after each save or delete.
   "LabId": 2,
   "LabKey": "Inhealth_DTR",
-  "Enabled": false,
+  "Enabled": true,
   // Weekly Revenue Analysis page from the master data snapshot (RevenueAnalysisWeekly). AiInsights: its AI Key Insights each week (also needs RevenueAnalysisWeekly:AiInsights:Enabled).
   "RevenueAnalysis": { "Enabled": true, "AiInsights": true },
   "Reports": {

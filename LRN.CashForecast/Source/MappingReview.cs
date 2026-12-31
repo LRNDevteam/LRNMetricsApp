@@ -95,7 +95,7 @@ public static class MappingReview
             else
             {
                 var fromData = cfg.AsOfDate() is null;
-                var asOf = cfg.AsOfDate() ?? ForecastEngine.LastDataDate(std.Claims);
+                var asOf = cfg.AsOfDate() ?? ForecastEngine.LastDataDate(std.Claims, DateOnly.FromDateTime(DateTime.Today));
                 var r = ForecastEngine.Run(std.Claims, asOf, cfg.ResolveParams());
                 var inForecast = r.OpenClaimClasses.FirstOrDefault(c => c.ForecastClass == Classes[ClassInForecast]);
                 preview = new ForecastPreview(asOf, fromData, r.Totals.Total, r.Weekly.Take(4).Sum(w => w.Total),

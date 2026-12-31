@@ -8,7 +8,7 @@
   // LisInsight / ProductionInsight / CollectionInsight: the reports' Key Insights, captured after each save or delete.
   "LabId": 4,
   "LabKey": "Cove",
-  "Enabled": false,
+  "Enabled": true,
   // Weekly Revenue Analysis page from the master data snapshot (RevenueAnalysisWeekly). AiInsights: its AI Key Insights each week (also needs RevenueAnalysisWeekly:AiInsights:Enabled).
   // Pilot (spec step 10, from 2026-12-16): the first lab with the weekly page and its AI Key Insights.
   "RevenueAnalysis": { "Enabled": true, "AiInsights": true },

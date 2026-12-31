@@ -674,6 +674,12 @@ builder.Services.AddScoped<LabMetricsDashboard.Services.CashForecast.ICashForeca
 // ...and keeps each lab's rows in memory for 30 minutes so mapping edits and what-ifs do not re-read the lab.
 builder.Services.AddSingleton<LabMetricsDashboard.Services.CashForecast.ICashForecastSourceCache,
                               LabMetricsDashboard.Services.CashForecast.CashForecastSourceCache>();
+// ...the shared payer groups (LRNMaster.dbo.CashForecastPayerGroup*): Admin > Forecasting Summary edits them,
+// payer_group_mode prices with them (cached 5 minutes, dropped on every change made on the screen).
+builder.Services.AddScoped<LabMetricsDashboard.Services.CashForecast.ICashForecastPayerGroupRepository,
+                           LabMetricsDashboard.Services.CashForecast.SqlCashForecastPayerGroupRepository>();
+builder.Services.AddSingleton<LabMetricsDashboard.Services.CashForecast.ICashForecastPayerGroupSource,
+                              LabMetricsDashboard.Services.CashForecast.CashForecastPayerGroupSource>();
 // ...the forecast page's service: standardised lab + forecast runs cached by as-of and what-if parameters.
 builder.Services.AddScoped<LabMetricsDashboard.Services.CashForecast.ICashForecastService,
                            LabMetricsDashboard.Services.CashForecast.CashForecastService>();

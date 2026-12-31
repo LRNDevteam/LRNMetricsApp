@@ -19,7 +19,14 @@ public sealed record CashForecastSourceData(
     DateTime ReadAtUtc,
     long ReadMilliseconds)
 {
-    public SourceLoad Map(LabForecastConfig config) => SourceMapper.Map(Claims, Lines, FeeSchedule, config, IsArwbLab);
+    /// <param name="groups">The shared payer groups (payer_group_mode only); null = every payer in Other Payers.</param>
+    public SourceLoad Map(LabForecastConfig config, PayerGroupMap? groups = null) =>
+        SourceMapper.Map(Claims, Lines, FeeSchedule, config, IsArwbLab, groups);
+
+    /// <summary>The distinct payer names in the lab's claims (as stored), for grouping new payers.</summary>
+    public IReadOnlyList<string> PayerNames() => Claims
+        .Select(c => c.PayerName?.Trim()).Where(n => !string.IsNullOrEmpty(n)).Select(n => n!)
+        .Distinct(StringComparer.Ordinal).ToList();
 }
 
 public interface ICashForecastSourceRepository

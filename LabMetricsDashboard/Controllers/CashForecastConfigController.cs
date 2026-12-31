@@ -35,15 +35,17 @@ public sealed class CashForecastConfigController : Controller
     private readonly ICashForecastSourceCache _source;
     private readonly IDenialCategoryMasterRepository _denialMasters;
     private readonly ILogger<CashForecastConfigController> _logger;
+    private readonly ICashForecastPayerGroupSource _payerGroups;
 
     public CashForecastConfigController(LabSettings labSettings, ICashForecastConfigRepository configs, ICashForecastSourceCache source,
-        IDenialCategoryMasterRepository denialMasters, ILogger<CashForecastConfigController> logger)
+        IDenialCategoryMasterRepository denialMasters, ILogger<CashForecastConfigController> logger, ICashForecastPayerGroupSource payerGroups)
     {
         _labSettings = labSettings;
         _configs = configs;
         _source = source;
         _denialMasters = denialMasters;
         _logger = logger;
+        _payerGroups = payerGroups;
     }
 
     private IReadOnlyList<string> Labs() => _labSettings.Labs
@@ -72,6 +74,7 @@ public sealed class CashForecastConfigController : Controller
             {
                 Labs = labs, Lab = selected, Stored = stored, ConfigJson = config.ToJson(), History = history,
                 Parameters = parameters, LabFlagEnabled = _labSettings.Labs[selected].EnableCashForecast,
+                NewPayers = await CashForecastAdminController.NewPayersAsync(_payerGroups, _logger, ct),
             });
         }
         catch (SqlException ex) when (ex.Number == 208)
@@ -103,7 +106,15 @@ public sealed class CashForecastConfigController : Controller
             return StatusCode(StatusCodes.Status502BadGateway, new { error = $"The lab's data could not be read: {ex.Message}" });
         }
 
-        var review = MappingReview.Build(data.Map(config), config);
+        LRN.CashForecast.Source.PayerGroupMap? groups;
+        try { groups = await CashForecastService.PayerGroupsForAsync(config, _payerGroups, ct); }
+        catch (CashForecastRequestException ex) { return BadRequest(new { error = ex.Message }); }
+        catch (SqlException ex)
+        {
+            _logger.LogError(ex, "Payer groups could not be read for the {Lab} review.", lab);
+            return StatusCode(StatusCodes.Status502BadGateway, new { error = "The payer groups could not be read from LRNMaster." });
+        }
+        var review = MappingReview.Build(data.Map(config, groups), config);
         IReadOnlyList<string> nonCollectible;
         try { nonCollectible = (await _denialMasters.GetNonCollectibleAsync(ct)).Select(r => r.DenialCode).ToList(); }
         catch (SqlException ex)

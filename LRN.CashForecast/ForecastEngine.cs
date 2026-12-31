@@ -353,16 +353,27 @@ public static class ForecastEngine
     }
 
     /// <summary>Latest DOS or payment date in the data (the as-of default when the configuration leaves it blank).</summary>
-    public static DateOnly LastDataDate(IReadOnlyList<StdClaim> claims)
+    public static DateOnly LastDataDate(IReadOnlyList<StdClaim> claims) => LastDataDate(claims, DateOnly.MaxValue);
+
+    /// <summary>
+    /// The latest DOS or payment date on or before <paramref name="notAfter"/>. A date after it is a typo in the data
+    /// (PNC had check dates in 2049), and taking it as the as-of would leave every claim outside the history windows
+    /// and the forecast at $0. When every date is after it, <paramref name="notAfter"/> itself.
+    /// </summary>
+    public static DateOnly LastDataDate(IReadOnlyList<StdClaim> claims, DateOnly notAfter)
     {
         var max = DateOnly.MinValue;
         foreach (var c in claims)
         {
-            if (c.Dos > max) max = c.Dos;
-            if (c.PaymentDate is { } p && p > max) max = p;
+            if (c.Dos > max && c.Dos <= notAfter) max = c.Dos;
+            if (c.PaymentDate is { } p && p > max && p <= notAfter) max = p;
         }
-        return max;
+        return max == DateOnly.MinValue && notAfter != DateOnly.MaxValue && claims.Count > 0 ? notAfter : max;
     }
+
+    /// <summary>Claims whose DOS or payment date is after <paramref name="notAfter"/> (left out of the as-of default).</summary>
+    public static int FutureDated(IReadOnlyList<StdClaim> claims, DateOnly notAfter) =>
+        claims.Count(c => c.Dos > notAfter || c.PaymentDate is { } p && p > notAfter);
 
     private const string KeyAll = "all";
     private static string KeyG(string g) => "g\u0001" + g;

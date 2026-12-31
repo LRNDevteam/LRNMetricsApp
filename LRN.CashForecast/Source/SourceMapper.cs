@@ -58,9 +58,12 @@ public static class SourceMapper
     /// <param name="feeSchedule">CPT / HCPCS (upper case) → rate.</param>
     /// <param name="isArwbLab">The lab database has dbo.ARWB_Claim (only reported; the queue on each claim decides).</param>
     /// <param name="groups">Payer groups (payer_group_mode); null = every payer in "Other Payers".</param>
+    /// <param name="today">Dates after this are ignored for the default as-of date; null = today.</param>
     public static SourceLoad Map(IEnumerable<SourceClaim> claims, IEnumerable<SourceLine> lines,
-        IReadOnlyDictionary<string, decimal> feeSchedule, LabForecastConfig cfg, bool isArwbLab, PayerGroupMap? groups = null)
+        IReadOnlyDictionary<string, decimal> feeSchedule, LabForecastConfig cfg, bool isArwbLab, PayerGroupMap? groups = null,
+        DateOnly? today = null)
     {
+        var notAfter = today ?? DateOnly.FromDateTime(DateTime.Today);
         var fees = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
         foreach (var (k, v) in feeSchedule) fees[k.Trim()] = (double)v;
         var categoryMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -116,8 +119,9 @@ public static class SourceMapper
             if (groupMode && p.Length > 0 && !groups.Contains(p)) ungrouped.Add(p);
             var dos = PayerGroupModes.ParseDate(c.DateOfService);
             claimCheck[i] = PayerGroupModes.ParseDate(c.CheckDate);
-            if (dos is { } dd && (maxDos is null || dd > maxDos)) maxDos = dd;
-            if (claimCheck[i] is { } cc0 && (maxCheck is null || cc0 > maxCheck)) maxCheck = cc0;
+            // Dates after today (typos such as 12/31/2049) are ignored for the as-of date, as in ForecastEngine.LastDataDate.
+            if (dos is { } dd && dd <= notAfter && (maxDos is null || dd > maxDos)) maxDos = dd;
+            if (claimCheck[i] is { } cc0 && cc0 <= notAfter && (maxCheck is null || cc0 > maxCheck)) maxCheck = cc0;
             lookbackDate[i] = cfg.LookbackDateOrDefault == LabForecastConfig.LookbackIngested ? PayerGroupModes.ParseDate(c.IngestedOn) : dos;
             claimWo[i] = (writeOff.Count > 0 && (writeOff.Contains(c.Status?.Trim() ?? "") || writeOff.Contains(c.ClaimStatus?.Trim() ?? "")))
                 || (woByReason && DateUtil.CollapseSpaces(c.WriteOffReason).Length > 0);

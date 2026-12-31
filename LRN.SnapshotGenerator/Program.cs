@@ -169,6 +169,9 @@ var host = Host.CreateDefaultBuilder(args)
             LabMetricsDashboard.Services.CashForecast.SqlCashForecastConfigRepository>();
         services.AddScoped<LabMetricsDashboard.Services.CashForecast.ICashForecastSourceRepository,
             LabMetricsDashboard.Services.CashForecast.SqlCashForecastSourceRepository>();
+        // The shared payer groups, read (never changed) for a lab whose method is payer_group_mode.
+        services.AddSingleton<LabMetricsDashboard.Services.CashForecast.ICashForecastPayerGroupRepository,
+            LabMetricsDashboard.Services.CashForecast.SqlCashForecastPayerGroupRepository>();
         services.AddSingleton<LRN.SnapshotGenerator.CashForecast.ICashForecastLabRunInfo, LRN.SnapshotGenerator.CashForecast.ProductionReportLabRunInfo>();
         services.AddSingleton<LRN.SnapshotGenerator.CashForecast.CashForecastWeeklyIndex>();
         services.AddSingleton<LRN.SnapshotGenerator.CashForecast.CashForecastWeeklyService>();
