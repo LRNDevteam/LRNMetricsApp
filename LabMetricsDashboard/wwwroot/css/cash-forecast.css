@@ -1,0 +1,171 @@
+/*
+ * Cash Forecast page. Everything is scoped to #cfp / .cfp-page so no other page changes.
+ * One accent (teal #0F6B66), neutral greys, tabular numbers right-aligned, sticky table headers.
+ */
+.cfp-page {
+    --cfp-accent: #0F6B66;
+    --cfp-accent-soft: #E4F1EF;
+    --cfp-ink: #1F2A30;
+    --cfp-muted: #66737B;
+    --cfp-line: #E3E8EC;
+    --cfp-bg: #F5F7F9;
+    --cfp-radius: 12px;
+    color: var(--cfp-ink);
+}
+
+/* ---------------------------------------------------------------- header */
+.cfp-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 1rem; margin-bottom: 1.25rem; }
+.cfp-head h1 { font-size: 1.45rem; font-weight: 700; margin: 0; letter-spacing: -.01em; display: flex; align-items: center; gap: .5rem; }
+.cfp-head h1 .bi { color: var(--cfp-accent); }
+.cfp-head .cfp-sub { color: var(--cfp-muted); font-size: .9rem; margin-top: .2rem; max-width: 760px; }
+.cfp-head-actions { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
+.cfp-labchip { display: inline-flex; align-items: center; gap: .4rem; padding: .35rem .75rem; border-radius: 999px; background: var(--cfp-accent-soft);
+    color: var(--cfp-accent); font-weight: 600; font-size: .85rem; white-space: nowrap; }
+.cfp-meta { color: var(--cfp-muted); font-size: .8rem; }
+.cfp-page .btn-cfp { background: var(--cfp-accent); border-color: var(--cfp-accent); color: #fff; font-weight: 600; }
+.cfp-page .btn-cfp:hover, .cfp-page .btn-cfp:focus { background: #0B5551; border-color: #0B5551; color: #fff; }
+.cfp-page .btn-cfp:disabled { background: #8FB9B5; border-color: #8FB9B5; }
+.cfp-page .btn-cfp-ghost { background: #fff; border: 1px solid var(--cfp-line); color: var(--cfp-ink); font-weight: 500; }
+.cfp-page .btn-cfp-ghost:hover { border-color: var(--cfp-accent); color: var(--cfp-accent); }
+
+/* ---------------------------------------------------------------- tabs */
+#cfp .cfp-tabs { display: flex; gap: .25rem; flex-wrap: wrap; border-bottom: 1px solid var(--cfp-line); margin-bottom: 1.25rem; }
+#cfp .cfp-tabs .nav-link { border: 0; border-bottom: 2px solid transparent; border-radius: 0; color: var(--cfp-muted); font-weight: 600; font-size: .88rem;
+    padding: .65rem .9rem; background: transparent; margin-bottom: -1px; }
+#cfp .cfp-tabs .nav-link:hover { color: var(--cfp-ink); }
+#cfp .cfp-tabs .nav-link.active { color: var(--cfp-accent); border-bottom-color: var(--cfp-accent); }
+
+/* ---------------------------------------------------------------- cards */
+#cfp .cfp-card { background: #fff; border: 1px solid var(--cfp-line); border-radius: var(--cfp-radius); padding: 1.25rem 1.35rem; margin-bottom: 1.25rem;
+    box-shadow: 0 1px 2px rgba(16, 24, 40, .04); }
+#cfp .cfp-card-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: .75rem; margin-bottom: .9rem; }
+#cfp .eyebrow { font-size: .68rem; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; color: var(--cfp-accent); margin-bottom: .15rem; }
+#cfp .cfp-card h2, #cfp .cfp-card h6.cfp-title { font-size: 1.02rem; font-weight: 700; margin: 0; color: var(--cfp-ink); }
+#cfp .cfp-card .cfp-desc { color: var(--cfp-muted); font-size: .84rem; margin: .3rem 0 0; max-width: 980px; }
+#cfp .cfp-card .small.text-muted { color: var(--cfp-muted) !important; }
+
+/* Cards the Performance tab's script builds (drill-down). */
+#cfp .card { border: 1px solid var(--cfp-line); border-radius: var(--cfp-radius); box-shadow: 0 1px 2px rgba(16, 24, 40, .04) !important; }
+#cfp .card-body { padding: 1.25rem 1.35rem; }
+
+/* ---------------------------------------------------------------- KPI cards */
+#cfp .cfp-kpi { position: relative; background: #fff; border: 1px solid var(--cfp-line); border-radius: var(--cfp-radius); padding: 1rem 1.15rem 1rem 1.35rem;
+    height: 100%; box-shadow: 0 1px 2px rgba(16, 24, 40, .04); overflow: hidden; }
+#cfp .cfp-kpi::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--cfp-accent); }
+#cfp .cfp-kpi.alt::before { background: #DE9C33; }
+#cfp .cfp-kpi.muted::before { background: #B7C3C9; }
+#cfp .cfp-kpi .l { font-size: .72rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--cfp-muted); }
+#cfp .cfp-kpi .v { font-size: 1.7rem; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -.01em; margin: .2rem 0 .15rem; line-height: 1.15; }
+#cfp .cfp-kpi .s { font-size: .8rem; color: var(--cfp-muted); line-height: 1.35; }
+
+/* ---------------------------------------------------------------- notes */
+#cfp .cfp-notes .alert, #cfp #cfp-checks .alert { border-radius: 10px; border-width: 1px; font-size: .84rem; padding: .6rem .9rem; margin-bottom: .6rem; }
+#cfp .cfp-intro { background: var(--cfp-bg); border: 1px solid var(--cfp-line); border-radius: 10px; font-size: .84rem; color: #3D4A52; padding: .75rem 1rem; margin-bottom: 1.25rem; }
+
+/* ---------------------------------------------------------------- controls */
+#cfp .cfp-ctl { display: flex; flex-wrap: wrap; gap: .75rem 1.5rem; align-items: center; font-size: .86rem; }
+#cfp .cfp-ctl label { display: inline-flex; align-items: center; gap: .45rem; margin: 0; color: #3D4A52; }
+#cfp .cfp-ctl input[type=range] { width: 140px; accent-color: var(--cfp-accent); }
+#cfp .cfp-ctl input[type=checkbox] { accent-color: var(--cfp-accent); margin: 0; }
+#cfp .cfp-ctl input[type=search] { min-width: 240px; }
+#cfp .cfp-adv { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: .5rem 1.5rem; font-size: .82rem; }
+#cfp .cfp-adv label { display: flex; justify-content: space-between; gap: .75rem; align-items: center; }
+#cfp .cfp-adv input { width: 120px; }
+#cfp details > summary { cursor: pointer; color: var(--cfp-accent); font-weight: 600; font-size: .84rem; }
+
+/* ---------------------------------------------------------------- charts */
+#cfp .cfp-chart { position: relative; height: 330px; }
+#cfp .cfp-chart.sm { height: 250px; }
+
+/* ---------------------------------------------------------------- tables */
+#cfp .table-responsive { border: 1px solid var(--cfp-line); border-radius: 10px; }
+#cfp .table-responsive.scroll { max-height: 640px; overflow: auto; }
+#cfp table.table { margin: 0; font-size: .82rem; color: var(--cfp-ink); border-collapse: separate; border-spacing: 0; }
+#cfp table.table td, #cfp table.table th { white-space: nowrap; font-variant-numeric: tabular-nums; padding: .5rem .75rem; vertical-align: middle;
+    border-bottom: 1px solid #EEF1F4; border-top: 0; }
+#cfp table.table thead th { position: sticky; top: 0; z-index: 2; background: #F7F9FA; color: var(--cfp-muted); font-size: .7rem; font-weight: 700;
+    letter-spacing: .04em; text-transform: uppercase; border-bottom: 1px solid var(--cfp-line); vertical-align: bottom; white-space: normal; line-height: 1.25; }
+#cfp table.num td, #cfp table.num th { text-align: right; }
+#cfp table.table td.l, #cfp table.table th.l { text-align: left; white-space: normal; }
+#cfp table.table td.c, #cfp table.table th.c { text-align: center; }
+#cfp table.table tbody tr:hover td { background: #F7FAFA; }
+#cfp table.table tbody tr:last-child td { border-bottom: 0; }
+#cfp tr.tot td { font-weight: 700; background: #F2F6F6 !important; border-top: 1px solid #D6DEE2; }
+#cfp tr.sub td { color: var(--cfp-muted); font-style: italic; }
+#cfp tr.cfp-click { cursor: pointer; }
+#cfp tr.cfp-sel td { background: var(--cfp-accent-soft) !important; }
+#cfp .cfp-drill { border-left: 3px solid var(--cfp-accent); }
+#cfp .cfp-chip { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: .72rem; font-weight: 600; white-space: nowrap; }
+#cfp #cfp-p-table td.l:first-child, #cfp #cfp-p-table th.l:first-child, #cfp .cfp-drill td.l:first-child { min-width: 200px; }
+
+/* Wide grids (weekly rates, payment chance, weekly columns): the first column stays put, the rest are equal width. */
+#cfp table.cfp-grid td, #cfp table.cfp-grid th { min-width: 78px; text-align: center; padding-left: .45rem; padding-right: .45rem; }
+#cfp table.cfp-grid td:first-child, #cfp table.cfp-grid th:first-child { position: sticky; left: 0; z-index: 1; background: #fff; text-align: left;
+    min-width: 280px; max-width: 340px; white-space: normal; border-right: 1px solid var(--cfp-line); font-weight: 600; }
+#cfp table.cfp-grid thead th:first-child { z-index: 3; background: #F7F9FA; }
+#cfp table.cfp-grid thead tr.grp th { text-align: center; color: var(--cfp-accent); border-bottom: 1px solid var(--cfp-line); }
+#cfp table.cfp-grid tbody tr:hover td:first-child { background: #F7FAFA; }
+#cfp table.cfp-grid tr.tot td:first-child { background: #F2F6F6; }
+#cfp table.cfp-grid td.heat { color: #12332F; }
+#cfp table.cfp-wide td:first-child, #cfp table.cfp-wide th:first-child { position: sticky; left: 0; z-index: 1; background: #fff; border-right: 1px solid var(--cfp-line); }
+#cfp table.cfp-wide thead th:first-child { z-index: 3; background: #F7F9FA; }
+#cfp table.cfp-wide tr.tot td:first-child { background: #F2F6F6; }
+#cfp .cfp-legend { display: inline-flex; align-items: center; gap: .4rem; font-size: .75rem; color: var(--cfp-muted); }
+#cfp .cfp-legend i { display: inline-block; width: 90px; height: 8px; border-radius: 4px; background: linear-gradient(90deg, rgba(15,107,102,.04), rgba(15,107,102,.55)); }
+
+/* ---------------------------------------------------------------- AI key insights (top of each tab) */
+#cfp .cfp-ins { border: 1px solid #CFE3E0; border-radius: var(--cfp-radius); background: linear-gradient(180deg, #F2F9F8 0%, #fff 85%);
+    padding: .9rem 1.15rem 1rem; margin-bottom: 1.25rem; box-shadow: 0 1px 2px rgba(16, 24, 40, .04); }
+#cfp .cfp-ins-head { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
+#cfp .cfp-ins-title { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; font-weight: 700; font-size: .95rem; }
+#cfp .cfp-ins-icon { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 8px;
+    background: var(--cfp-accent); color: #fff; font-size: .8rem; }
+#cfp .cfp-ins-badge { font-size: .62rem; font-weight: 700; letter-spacing: .08em; padding: .1rem .45rem; border-radius: 999px;
+    background: var(--cfp-accent-soft); color: var(--cfp-accent); }
+#cfp .cfp-ins-body { margin-top: .8rem; }
+#cfp .cfp-ins-body:empty { display: none; }
+#cfp .cfp-ins.collapsed { padding-bottom: .9rem; }
+#cfp .cfp-ins.collapsed .cfp-ins-body, #cfp .cfp-ins.collapsed .cfp-ins-conf { display: none; }
+#cfp .cfp-ins-headline { font-size: 1rem; font-weight: 600; margin: 0 0 .75rem; color: var(--cfp-ink); }
+#cfp .cfp-ins-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: .65rem; }
+#cfp .cfp-ins-item { display: flex; gap: .6rem; align-items: flex-start; background: #fff; border: 1px solid var(--cfp-line); border-left: 3px solid #9AA8AF;
+    border-radius: 10px; padding: .65rem .8rem; font-size: .84rem; line-height: 1.4; }
+#cfp .cfp-ins-item > .bi { font-size: 1rem; margin-top: .05rem; color: #9AA8AF; }
+#cfp .cfp-ins-item .t { font-weight: 700; margin-bottom: .15rem; }
+#cfp .cfp-ins-item .d { color: #3D4A52; }
+#cfp .cfp-ins-item .tag { font-size: .62rem; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--cfp-muted); margin-left: .25rem; white-space: nowrap; }
+#cfp .cfp-ins-item.good { border-left-color: #2E9D63; } #cfp .cfp-ins-item.good > .bi { color: #2E9D63; }
+#cfp .cfp-ins-item.info { border-left-color: #3B82C4; } #cfp .cfp-ins-item.info > .bi { color: #3B82C4; }
+#cfp .cfp-ins-item.watch { border-left-color: #DE9C33; } #cfp .cfp-ins-item.watch > .bi { color: #DE9C33; }
+#cfp .cfp-ins-item.risk { border-left-color: #C94343; } #cfp .cfp-ins-item.risk > .bi { color: #C94343; }
+#cfp .cfp-ins-item.action { border-left-color: var(--cfp-accent); } #cfp .cfp-ins-item.action > .bi { color: var(--cfp-accent); }
+#cfp .cfp-ins-item.sk-item { display: block; border-left-color: var(--cfp-line); }
+#cfp .cfp-ins-foot { color: var(--cfp-muted); font-size: .74rem; margin-top: .7rem; }
+#cfp .cfp-ins-error { color: #8A5A00; font-size: .84rem; display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; }
+#cfp .conf { font-size: .66rem; font-weight: 700; padding: .15rem .55rem; border-radius: 999px; text-transform: uppercase; letter-spacing: .05em; }
+#cfp .conf.high { background: #DDF3E6; color: #17603A; }
+#cfp .conf.medium { background: #FDF0D5; color: #8A5A00; }
+#cfp .conf.low { background: #FBE1E1; color: #9B1C1C; }
+
+/* ---------------------------------------------------------------- loading skeleton and "recalculating" bar */
+#cfp .sk { border-radius: 6px; background: linear-gradient(90deg, #EEF1F4 25%, #F7F9FA 50%, #EEF1F4 75%); background-size: 200% 100%;
+    animation: cfp-shimmer 1.3s ease-in-out infinite; }
+#cfp .sk-l { height: 10px; width: 45%; }
+#cfp .sk-v { height: 26px; width: 70%; margin: .6rem 0 .5rem; }
+#cfp .sk-s { height: 10px; width: 85%; }
+#cfp .sk-chart { height: 260px; }
+#cfp .sk-row { height: 12px; margin-bottom: .55rem; }
+#cfp .sk-row.short { width: 60%; margin-bottom: 0; }
+@keyframes cfp-shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+#cfp .cfp-busy { position: sticky; top: .5rem; z-index: 20; display: flex; justify-content: center; margin-bottom: -2.4rem; pointer-events: none; }
+#cfp .cfp-busy .cfp-loading { background: #fff; border: 1px solid #CFE3E0; border-radius: 999px; padding: .4rem 1rem; color: var(--cfp-accent); font-weight: 600;
+    box-shadow: 0 4px 14px rgba(16, 24, 40, .12); }
+#cfp .cfp-busy.d-none { display: none !important; }
+
+/* ---------------------------------------------------------------- state */
+#cfp .busy { opacity: .55; pointer-events: none; transition: opacity .15s; }
+#cfp .cfp-loading { display: flex; align-items: center; gap: .6rem; color: var(--cfp-muted); font-size: .86rem; padding: .5rem 0; }
+#cfp .cfp-loading::before { content: ""; width: 16px; height: 16px; border: 2px solid #CFE3E0; border-top-color: var(--cfp-accent); border-radius: 50%;
+    animation: cfp-spin .8s linear infinite; }
+@keyframes cfp-spin { to { transform: rotate(360deg); } }
+#cfp .badge { font-weight: 600; }

@@ -38,10 +38,12 @@ public sealed class CashForecastController : Controller
     private readonly ICashForecastWeeklyWorkbooks _weekly;
     private readonly IConfiguration _configuration;
     private readonly ILogger<CashForecastController> _logger;
+    private readonly ICashForecastAi _ai;
 
     public CashForecastController(LabSettings labSettings, LabConfigOptions labConfig, ICashForecastService service,
-        ICashForecastWeeklyWorkbooks weekly, IConfiguration configuration, ILogger<CashForecastController> logger)
+        ICashForecastWeeklyWorkbooks weekly, IConfiguration configuration, ILogger<CashForecastController> logger, ICashForecastAi ai)
     {
+        _ai = ai;
         _labSettings = labSettings;
         _labConfig = labConfig;
         _service = service;
@@ -53,8 +55,10 @@ public sealed class CashForecastController : Controller
     private bool IsAdmin => MenuAccessFilter.IsFullAdmin(User);
 
     /// <summary>
-    /// The page (design §8). Lists the user's labs with the page switched on; full admins also see labs being set up.
-    /// The data is loaded by <c>cash-forecast.js</c> from the JSON endpoints below.
+    /// The page (design §8). The lab is the one picked in the lab menu at the top of every page (?lab=, else the shared
+    /// lab cookie); the page has no lab picker of its own. When Cash Forecast is not switched on for that lab the page
+    /// says so and lists the user's labs that have it. The data is loaded by <c>cash-forecast.js</c> from the JSON
+    /// endpoints below.
     /// </summary>
     [HttpGet]
     public IActionResult Index(string? lab)
@@ -63,24 +67,62 @@ public sealed class CashForecastController : Controller
         ViewData["PageLabel"] = "Cash Forecast";
         var admin = IsAdmin;
         var labs = PageLabs(admin).Where(l => admin || _labSettings.Labs[l].EnableCashForecast).ToList();
-        string? selected = null;
-        if (labs.Count > 0)
+        var visible = VisibleLabs(admin);
+        string? selected = null, notEnabled = null;
+        if (visible.Count > 0)
         {
-            // The shared lab cookie, so the page opens on the lab picked elsewhere in the app.
-            // A ?lab= this user cannot open here is ignored rather than written to the cookie.
-            var requested = labs.FirstOrDefault(l => l.Equals(lab?.Trim(), StringComparison.OrdinalIgnoreCase));
-            var resolved = LabSelectionHelper.Resolve(HttpContext, requested, labs);
-            selected = labs.FirstOrDefault(l => l.Equals(resolved, StringComparison.OrdinalIgnoreCase)) ?? labs[0];
+            // The same list and order of choice as the lab menu at the top, so the page always shows that lab.
+            // A ?lab= this user cannot see is ignored rather than written to the cookie.
+            var requested = visible.FirstOrDefault(l => l.Equals(lab?.Trim(), StringComparison.OrdinalIgnoreCase));
+            var resolved = LabSelectionHelper.Resolve(HttpContext, requested, visible);
+            var global = visible.FirstOrDefault(l => l.Equals(resolved, StringComparison.OrdinalIgnoreCase)) ?? visible[0];
+            ViewData["SelectedLab"] = global;
+            selected = labs.FirstOrDefault(l => l.Equals(global, StringComparison.OrdinalIgnoreCase));
+            if (selected is null) notEnabled = global;
         }
-        if (selected is not null) ViewData["SelectedLab"] = selected;
         return View(new CashForecastPageViewModel
         {
-            Labs = labs, Lab = selected, IsAdmin = admin,
+            Labs = labs, Lab = selected, IsAdmin = admin, NotEnabledLab = notEnabled,
             LabEnabled = selected is not null && _labSettings.Labs[selected].EnableCashForecast,
             CanExportClaims = CanExportClaims(),
             Parameters = CashForecastConfigController.ParamInfo(),
+            AiEnabled = _ai.Enabled,
         });
     }
+
+    /// <summary>
+    /// AI key insights for one tab of the run shown (headline, 3 to 5 insights). The numbers are the engine's; the model
+    /// only explains them (aggregates only, nothing claim-level, see <see cref="CashForecastAi"/>).
+    /// </summary>
+    [HttpPost, ValidateAntiForgeryToken]
+    public Task<IActionResult> AiInsights([FromBody] CashForecastAiRequest request, CancellationToken ct) =>
+        Handle(request, async (lab, asOf, ct2) =>
+        {
+            if (!_ai.Enabled) throw new CashForecastRequestException("The AI insights are not switched on. Please contact your administrator.");
+            var tab = CashForecastAi.TabKey(request.Tab);
+            if (tab == "claims" && !CanExportClaims()) throw new CashForecastRequestException("Your role cannot see the Claim detail tab.");
+            var run = await _service.RunAsync(lab, asOf, request.Params, false, ct2);
+            var view = ForecastQueries.Forecast(run.Lab.Prepared, run.Run);
+            ForecastSheetsView? sheets = null;
+            if (tab is "nyb" or "rates" or "nc" or "trend" or "how" or "forecast")
+            {
+                try { sheets = _service.Sheets(run); } catch (CashForecastRequestException) { if (tab is not ("rates" or "forecast")) throw; }
+            }
+            var backtests = new List<BacktestView>();
+            if (tab == "forecast")
+                foreach (var d in (request.BacktestAsOf ?? []).Take(2))
+                {
+                    try { backtests.Add(await _service.BacktestAsync(lab, ParseDate(d, "backtestAsOf"), run.Run.AsOf, request.Params, ct2)); }
+                    catch (CashForecastRequestException) { /* a date before the data: written without it */ }
+                }
+            PerformanceView? perf = null;
+            if (tab == "performance")
+            {
+                var q = PerformanceQueryFor(run.Lab.Prepared, request.Dim, request.By, null, 0, null, null, int.MaxValue);
+                perf = ForecastQueries.Performance(_service.Performance(run, q.Dim, q.By), run.Run.Params, q);
+            }
+            return (run.Lab, (object)await _ai.InsightsAsync(tab, run, new CashForecastAiInput(view, sheets, backtests, perf), ct2));
+        }, ct);
 
     /// <summary>The 13-week forecast: cards, weekly rows, last 13 weeks' actuals, payer groups, classes, patterns.</summary>
     [HttpPost, ValidateAntiForgeryToken]
@@ -130,6 +172,33 @@ public sealed class CashForecastController : Controller
             return (run.Lab, (object)drill);
         }, ct);
 
+    /// <summary>
+    /// The reporting team's other workbook sheets for the run shown: Assumptions, Not Yet Billed, Weekly Rates, Payment
+    /// Chance, Monthly Trend and, for a lab with not-credentialed payers, their impact.
+    /// </summary>
+    [HttpPost, ValidateAntiForgeryToken]
+    public Task<IActionResult> Sheets([FromBody] CashForecastRequest request, CancellationToken ct) =>
+        Handle(request, async (lab, asOf, ct2) =>
+        {
+            var run = await _service.RunAsync(lab, asOf, request.Params, false, ct2);
+            return (run.Lab, (object)_service.Sheets(run));
+        }, ct);
+
+    /// <summary>One page of the Claim Detail tab: claim-level, so the same right as the claim downloads.</summary>
+    [HttpPost, ValidateAntiForgeryToken]
+    public async Task<IActionResult> ClaimRows([FromBody] CashForecastClaimRowsRequest request, CancellationToken ct)
+    {
+        if (!CanExportClaims()) return Refuse("Your role cannot see claim-level detail. Please contact your administrator.");
+        var result = await Handle(request, async (lab, asOf, ct2) =>
+        {
+            var run = await _service.RunAsync(lab, asOf, request.Params, false, ct2);
+            return (run.Lab, (object)ForecastSheets.ClaimDetail(run.Lab.Prepared, run.Run, request.Page, request.PageSize,
+                request.Search, request.Class, request.Group, request.Sort));
+        }, ct);
+        Response.Headers.CacheControl = "no-store";
+        return result;
+    }
+
     // ------------------------------------------------------------------ downloads (Part 12)
 
     /// <summary>
@@ -146,7 +215,7 @@ public sealed class CashForecastController : Controller
                 asOf, overrides, pastAsOf,
                 prepared => PerformanceQueryFor(prepared, query.Dim, query.By, query.Show, query.MinMatured, query.Search, query.Sort,
                     CashForecastExport.PerformanceSheetRows),
-                claims, refresh: false, ct2);
+                claims, refresh: false, ct2, backtestAsOf2: ParseDate(query.BacktestAsOf2, "backtestAsOf2"));
             if (claims) LogClaimExport(lab, "workbook", built.Run.Run.Detail.Count);
             return File(built.Bytes, CashForecastExport.XlsxContentType,
                 CashForecastExport.FileName(lab, "cash_forecast", built.Run.Run.AsOf, "xlsx"));
@@ -251,13 +320,17 @@ public sealed class CashForecastController : Controller
     /// Labs this user may open here: the labs they can see anywhere in the app (their LabName claims; full admins
     /// every lab but demo labs they are not assigned) that have a database. Not yet filtered on EnableCashForecast.
     /// </summary>
-    private List<string> PageLabs(bool admin)
+    private List<string> PageLabs(bool admin) =>
+        VisibleLabs(admin)
+            .Where(k => _labSettings.Labs.TryGetValue(k, out var c) && !string.IsNullOrWhiteSpace(c.DbConnectionString))
+            .OrderBy(k => k, StringComparer.OrdinalIgnoreCase).ToList();
+
+    /// <summary>The labs of the lab menu at the top (_Layout): the same list, in the same order.</summary>
+    private List<string> VisibleLabs(bool admin)
     {
         var claimed = User.Claims.Where(c => c.Type == "LabName").Select(c => c.Value)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        return _labConfig.VisibleLabs(_labSettings.Labs.Keys.ToList(), claimed, admin)
-            .Where(k => _labSettings.Labs.TryGetValue(k, out var c) && !string.IsNullOrWhiteSpace(c.DbConnectionString))
-            .OrderBy(k => k, StringComparer.OrdinalIgnoreCase).ToList();
+        return _labConfig.VisibleLabs(_labSettings.Labs.Keys.OrderBy(x => x).ToList(), claimed, admin).ToList();
     }
 
     /// <summary>Full admins, and anyone holding a role in <c>CashForecast:ClaimExportRoles</c> (spacing and case ignored).</summary>
@@ -359,6 +432,13 @@ public sealed class CashForecastController : Controller
             case CashForecastRequestException: return BadRequest(new { error = ex.Message });
             case CashForecastNotFoundException: return NotFound(new { error = ex.Message });
             case CashForecastNotConfiguredException: return NotFound(new { error = ex.Message });
+            case LRN.Foundry.Shared.FoundryException fe:
+                // The message names the failure only, never the prompt or the answer.
+                _logger.LogWarning("Cash forecast AI summary failed for {Lab}: {Failure} {Message}", lab, fe.Failure, fe.Message);
+                return StatusCode(fe.Failure == LRN.Foundry.Shared.FoundryFailure.Configuration ? StatusCodes.Status503ServiceUnavailable : StatusCodes.Status502BadGateway,
+                    new { error = fe.Failure == LRN.Foundry.Shared.FoundryFailure.Configuration
+                        ? "The AI service is not set up on this server (Foundry key or endpoint). Please contact your administrator."
+                        : "The AI service did not give a summary this time. Try again in a minute." });
             case SqlException { Number: 208 }:
                 _logger.LogWarning(ex, "Cash forecast tables missing.");
                 return StatusCode(StatusCodes.Status500InternalServerError, new { error = SetupMissing });

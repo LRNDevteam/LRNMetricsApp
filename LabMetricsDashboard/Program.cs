@@ -683,6 +683,12 @@ builder.Services.AddSingleton<LabMetricsDashboard.Services.CashForecast.ICashFor
 // ...the forecast page's service: standardised lab + forecast runs cached by as-of and what-if parameters.
 builder.Services.AddScoped<LabMetricsDashboard.Services.CashForecast.ICashForecastService,
                            LabMetricsDashboard.Services.CashForecast.CashForecastService>();
+// ...the optional AI summary (Foundry section + key lrn-foundry-api-key; off unless CashForecast:Ai:Enabled).
+builder.Services.AddSingleton<LabMetricsDashboard.Services.CashForecast.ICashForecastAi>(sp =>
+    new LabMetricsDashboard.Services.CashForecast.CashForecastAi(
+        sp.GetRequiredService<IConfiguration>(),
+        sp.GetRequiredService<Microsoft.Extensions.Caching.Memory.IMemoryCache>(),
+        sp.GetRequiredService<ILogger<LabMetricsDashboard.Services.CashForecast.CashForecastAi>>()));
 // ...and the weekly workbooks LRN.SnapshotGenerator stores with each week's snapshot run (read-only, Part 13).
 builder.Services.AddScoped<LabMetricsDashboard.Services.CashForecast.ICashForecastWeeklyWorkbooks,
                            LabMetricsDashboard.Services.CashForecast.CashForecastWeeklyWorkbooks>();

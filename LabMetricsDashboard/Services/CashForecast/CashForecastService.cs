@@ -40,6 +40,9 @@ public interface ICashForecastService
 
     /// <summary>A performance view of a run, cached with the run.</summary>
     PerformanceResult Performance(CashForecastRunContext run, string dim, string? by);
+
+    /// <summary>The workbook's other sheets for a run (assumptions, not yet billed, rates, trend, not-credentialed impact), cached with the run.</summary>
+    ForecastSheetsView Sheets(CashForecastRunContext run);
 }
 
 /// <summary>
@@ -149,6 +152,26 @@ public sealed class CashForecastService : ICashForecastService
     public PerformanceResult Performance(CashForecastRunContext run, string dim, string? by) =>
         Cached($"{run.Key}:perf:{dim}:{by}", () =>
             PerformanceEngine.Performance(run.Lab.Prepared.Claims, run.Run, dim, by, run.Lab.Prepared.Lines));
+
+    /// <summary>Days before the as-of of the two past-date checks (the reporting team's 09/17 and 06/18 for 12/17).</summary>
+    public static readonly IReadOnlyList<int> ImpactBacktestDays = [91, 182];
+
+    public ForecastSheetsView Sheets(CashForecastRunContext run) =>
+        Cached($"{run.Key}:sheets", () =>
+        {
+            var lab = run.Lab.Prepared;
+            NotCredentialedImpact? impact = null;
+            if (lab.Claims.Any(c => c.NotCredentialed))
+            {
+                // The same run with those payers treated as normal payers; every other rule unchanged.
+                var all = Cached($"{run.Lab.Key}:allcredentialed", () => ForecastSheets.AllCredentialed(lab.Claims));
+                var without = ForecastEngine.Run(all, run.Run.AsOf, run.Run.Params);
+                var bts = ImpactBacktestDays.Select(d => run.Run.AsOf.AddDays(-d)).Where(d => d >= lab.FirstDos)
+                    .Select(d => ForecastEngine.Backtest(all, d, run.Run.Params)).ToList();
+                impact = ForecastSheets.Impact(lab, run.Run, without, bts);
+            }
+            return ForecastSheets.Build(lab, run.Run, impact);
+        });
 
     // ------------------------------------------------------------------ helpers
 

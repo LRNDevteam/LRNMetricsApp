@@ -14,6 +14,10 @@ public sealed class CashForecastPageViewModel
     /// <summary>May download claim-level detail (full admins and the roles in <c>CashForecast:ClaimExportRoles</c>).</summary>
     public bool CanExportClaims { get; init; }
     public IReadOnlyList<CashForecastParamInfo> Parameters { get; init; } = [];
+    /// <summary>The lab picked in the lab menu at the top when Cash Forecast is not switched on for it (then <see cref="Lab"/> is null).</summary>
+    public string? NotEnabledLab { get; init; }
+    /// <summary>The AI summary card is shown (CashForecast:Ai:Enabled and the Foundry endpoint set).</summary>
+    public bool AiEnabled { get; init; }
 }
 
 /// <summary>
@@ -30,6 +34,8 @@ public sealed class CashForecastExportQuery
     public string? Params { get; set; }
     /// <summary>Back-test date for the workbook's Back-test sheet; blank = 91 days before as-of.</summary>
     public string? BacktestAsOf { get; set; }
+    /// <summary>Second back-test date (the page shows two); blank = 182 days before as-of.</summary>
+    public string? BacktestAsOf2 { get; set; }
     public string? Dim { get; set; }
     public string? By { get; set; }
     public string? Show { get; set; }
@@ -82,6 +88,32 @@ public sealed class CashForecastPerformanceRequest : CashForecastRequest
     public string? Search { get; set; }
     public string? Sort { get; set; }
     public int? Limit { get; set; }
+}
+
+/// <summary>AI key insights for one tab of the run shown.</summary>
+public sealed class CashForecastAiRequest : CashForecastRequest
+{
+    /// <summary>forecast, nyb, rates, claims, nc, trend, how or performance.</summary>
+    public string? Tab { get; set; }
+    /// <summary>Forecast tab: its two back-test dates.</summary>
+    public List<string>? BacktestAsOf { get; set; }
+    /// <summary>Performance tab: the view shown.</summary>
+    public string? Dim { get; set; }
+    public string? By { get; set; }
+}
+
+/// <summary>One page of the Claim Detail tab (claim-level: needs the claim export right).</summary>
+public sealed class CashForecastClaimRowsRequest : CashForecastRequest
+{
+    public int Page { get; set; } = 1;
+    public int PageSize { get; set; } = 100;
+    public string? Search { get; set; }
+    /// <summary>A forecast class, exactly.</summary>
+    public string? Class { get; set; }
+    /// <summary>A payer group, exactly.</summary>
+    public string? Group { get; set; }
+    /// <summary>cash (default), expected, age or dos.</summary>
+    public string? Sort { get; set; }
 }
 
 public sealed class CashForecastDrillRequest : CashForecastRequest

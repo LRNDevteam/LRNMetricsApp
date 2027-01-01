@@ -157,6 +157,47 @@ the 50% share, recent tests $139,414, future tests $906,692; 46,611 history clai
 data: $1,193,990.42; future tests ($902,849) and denials match the reporting team's run, open billed is $50K lower because
 claims paid in the week to 12/24 (about $45K) are closed in today's data.
 
+**Every sheet of the reporting team's workbook on the page (2026-12-31)** ☑. Amounts are shown in full (no $K/$M). New tabs:
+Not yet billed (normal week, billed and missing per recent DOS week, yield, recent and future cash by week), Rates & payment
+chance (weekly rates by group and age; chance per forecast week for ages 0–52), Claim detail (all open billed claims, paged,
+filters; claim-export right only: POST `/CashForecast/ClaimRows`), Not credentialed (their "Carelon Impact": forecast with the
+rule vs every payer credentialed, last 13 weeks' deposits split, past-date checks), Monthly trend, Assumptions & how it works
+(with reconciliation checks). Forecast tab: Carelon and back-test notes, chart data table, back-test on two dates (as-of − 91
+and − 182 days) side by side. Data from POST `/CashForecast/Sheets` (`ForecastSheets`, `ForecastSheetsTests`).
+Calculation fix found doing it: actual deposits (card "last 13 weeks", chart, back-test actual) now leave out not-credentialed
+payers, as the reporting team does ("Carelon is left out of both sides"); before, Carelon's ~$790K was in the actuals but
+forecast at $0. On live PNC as of 12/17: back-test week 1 actual $89,383.40 = theirs; 06/18 back-test +60.1% (theirs +61%);
+with Carelon 06/18 +28.7% (theirs +29.2%); 09/17 −5.4% (theirs −1.9%, newer data). Labs without not_credentialed_payers are unchanged.
+
+**Page redesign, top lab filter, Excel-only download, AI summary (2026-12-31)** ☑.
+- Look: `wwwroot/css/cash-forecast.css` (scoped to the page): cards, KPI tiles, underline tabs, sticky table headers, scrolling
+  tables. Weekly rates and payment chance are grids with equal-width columns, the payer group column fixed on the left, a
+  "Claim age (weeks since the test)" / "Forecast week ending" header band and teal shading by rate. No number changed.
+- Lab: the page has no lab picker; it shows the lab chosen in the lab menu at the top (?lab=, else the shared cookie, the same list
+  as that menu). A lab without Cash Forecast gets a message listing the user's labs that have it.
+- Download: one **Download Excel** button for the whole page (the CSV items are gone from the page; the CSV endpoints stay). The
+  workbook follows the tab order: Summary (now with the page's notes), Weekly (not-credentialed deposits shown apart), By insurer
+  group, Open claims, Insurers that do not pay, Payment patterns, Back-test (both dates), Not yet billed (summary, recent and future
+  by week), Weekly rates, Payment chance, Claim detail (claim-export right only), Not credentialed, Monthly trend, Assumptions,
+  How it works (with the 4 checks), Performance. Stored weekly workbooks stay under the button's arrow. The weekly SnapshotGenerator
+  workbook gets the same sheets (no claim detail). Live PNC (as of 12/24, nothing written): 14 sheets, 232 KB, every check Match.
+- AI (optional, off by default): replaced on 2027-01-01 by the key insights below.
+- Tests: `CashForecastPageWorkbookTests`.
+
+**AI key insights on every tab, forecast loading (2027-01-01)** ☑.
+- Each tab (Forecast, Not yet billed, Rates & payment chance, Claim detail, Not credentialed, Monthly trend, Assumptions & how it
+  works, Performance) starts with a **Key insights (AI)** box: a headline and 3 to 5 insights, each tagged Working well, Context,
+  Watch, Risk or Next step; the Forecast tab also gets a confidence (high / medium / low from the back-tests and yield warning).
+- Written when a tab is opened, from that tab's numbers only, and again when the as-of, the what-ifs, the back-test dates or the
+  Performance view change; cached with the run for 30 minutes. A loading state shows while the model writes; an error offers Try again.
+- **Hide / Show** on any box applies to every tab and is remembered in the browser; hidden boxes make no AI calls.
+- POST `/CashForecast/AiInsights` (`tab`, plus the back-test dates or the Performance view) replaces `/CashForecast/AiSummary`.
+  Aggregates only, never claim IDs or rows; Claim detail insights need the claim-export right. The model never computes or
+  changes the forecast. Same switch and key as before: `CashForecast:Ai:Enabled` plus `lrn-foundry-api-key` / FOUNDRY_API_KEY.
+- Forecast loading: a skeleton of the cards, chart and table shows on the first load; later recalculations (what-ifs, as-of)
+  show a "Recalculating the forecast…" bar over the page.
+- Tests: `CashForecastPageWorkbookTests` 18 (per-tab facts have no claim IDs, the checks match, tab names, the answer parser).
+
 Decisions to confirm: (1) PNC follows the reporting team (9 months, forecast groups + panel, no 20-payment minimum), not the
 2026-12-24 brief's 15 weeks / shared groups / 20 payments; switching back is one config value. (2) Carelon stays at $0
 (it paid $769,878 in the last 13 weeks; the reporting team's Carelon Impact sheet puts the total at about $2.13M with it).

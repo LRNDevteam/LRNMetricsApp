@@ -75,6 +75,8 @@
     <ProjectReference Include="..\LRN.ReportQueue.Shared\LRN.ReportQueue.Shared.csproj" />
     <!-- Cash Forecast & Performance engine (C# port of the reference cf_engine.py; no package dependencies). -->
     <ProjectReference Include="..\LRN.CashForecast\LRN.CashForecast.csproj" />
+    <!-- Azure OpenAI (Foundry) client: the Cash Forecast page's optional AI summary (CashForecast:Ai:Enabled). -->
+    <ProjectReference Include="..\LRN.Foundry.Shared\LRN.Foundry.Shared.csproj" />
   </ItemGroup>
 
   <ItemGroup>

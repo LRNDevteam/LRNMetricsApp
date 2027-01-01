@@ -18,7 +18,10 @@ public sealed record CashForecastWorkbookData(
     string? BacktestError,
     PerformanceView? Performance,
     PerformanceQuery? PerformanceQuery,
-    IReadOnlyList<ClaimForecast>? ClaimDetail);
+    IReadOnlyList<ClaimForecast>? ClaimDetail,
+    BacktestView? Backtest2 = null,
+    string? Backtest2Error = null,
+    ForecastSheetsView? Sheets = null);
 
 /// <summary>
 /// The Cash Forecast downloads: the reference's weekly, claim-detail and performance CSVs (same columns and
@@ -163,6 +166,7 @@ public static class CashForecastExport
     {
         using var wb = new XLWorkbook();
         var v = data.Forecast;
+        // Same order as the page's tabs, so the workbook reads like the page.
         SummarySheet(wb, data);
         WeeklySheet(wb, v);
         PayerGroupSheet(wb, v);
@@ -170,8 +174,16 @@ public static class CashForecastExport
         NonPayingSheet(wb, v);
         PatternsSheet(wb, v);
         BacktestSheet(wb, data);
-        if (data.Performance is not null) PerformanceSheet(wb, data.Performance, data.PerformanceQuery);
+        var x = data.Sheets;
+        if (x is not null) NotYetBilledSheet(wb, v, x.NotYetBilled);
+        WeeklyRatesSheet(wb, v);
+        if (x is not null) PaymentChanceSheet(wb, v, x.PaymentChance);
         if (data.ClaimDetail is not null) ClaimDetailSheet(wb, v, data.ClaimDetail);
+        if (x?.Impact is not null) NotCredentialedSheet(wb, v, x.Impact);
+        if (x is not null) MonthlyTrendSheet(wb, v, x.MonthlyTrend);
+        if (x is not null) AssumptionsSheet(wb, x.Assumptions);
+        if (x is not null) HowItWorksSheet(wb, v, x.NotYetBilled);
+        if (data.Performance is not null) PerformanceSheet(wb, data.Performance, data.PerformanceQuery);
         using var ms = new MemoryStream();
         wb.SaveAs(ms);
         return ms.ToArray();
@@ -333,6 +345,22 @@ public static class CashForecastExport
             }, null),
         ]);
 
+        var notes = SummaryNotes(data);
+        if (notes.Count > 0)
+        {
+            r = Section(ws, r + 1, cols, "Notes");
+            foreach (var note in notes)
+            {
+                var cell = ws.Cell(r, 1);
+                cell.Value = ExcelTheme.SanitizeText(note);
+                ws.Range(r, 1, r, cols).Merge();
+                cell.Style.Alignment.WrapText = true;
+                cell.Style.Alignment.Vertical = XLAlignmentVerticalValues.Top;
+                ws.Row(r).Height = 32;
+                r++;
+            }
+        }
+
         r = Section(ws, r + 1, cols, "Parameters");
         var whatIf = new HashSet<string>(data.WhatIfs, StringComparer.Ordinal);
         r = Table(ws, r,
@@ -377,12 +405,21 @@ public static class CashForecastExport
         var hist = v.ActualLast13Weeks;
         if (hist.Count > 0)
         {
-            r = Section(ws, r + 1, 4, $"Actual insurance deposits, last {hist.Count} weeks");
-            r = Table(ws, r,
-            [
-                new Col<ActualWeek>("Week ending", h => h.WeekEnding), new("From claims billed by as-of", h => h.FromClaimsBilledByAsOf, Money),
-                new("From later claims", h => h.FromLaterClaims, Money), new("Total", h => h.Total, Money),
-            ], hist, total: ["Total", hist.Sum(h => h.FromClaimsBilledByAsOf), hist.Sum(h => h.FromLaterClaims), hist.Sum(h => h.Total)]);
+            // As the page's chart data: payers given no value (not credentialed) are shown apart, never in "Total".
+            bool nc = hist.Any(h => h.NotCredentialed > 0);
+            var hc = new List<Col<ActualWeek>>
+            {
+                new("Week ending", h => h.WeekEnding), new("From claims billed by as-of", h => h.FromClaimsBilledByAsOf, Money),
+                new("From later claims", h => h.FromLaterClaims, Money), new("Total, forecast payers", h => h.Total, Money),
+            };
+            var ht = new List<object?> { "Total", hist.Sum(h => h.FromClaimsBilledByAsOf), hist.Sum(h => h.FromLaterClaims), hist.Sum(h => h.Total) };
+            if (nc)
+            {
+                hc.Add(new("Not credentialed (not in the forecast)", h => h.NotCredentialed, Money));
+                ht.Add(hist.Sum(h => h.NotCredentialed));
+            }
+            r = Section(ws, r + 1, hc.Count, $"Actual insurance deposits, last {hist.Count} weeks");
+            r = Table(ws, r, hc, hist, total: ht.ToArray());
         }
         Fit(ws, cols, r, first: 10, min: 15);
     }
@@ -465,15 +502,24 @@ public static class CashForecastExport
     {
         const int cols = 4;
         var ws = NewSheet(wb, "Back-test", ExcelTheme.TabGold, cols, "How accurate would it have been?",
-            "The model re-run as of a past date with only the data known then, against what was actually paid. Within ±10% is the accuracy target.");
-        if (data.Backtest is not { } bt)
+            "The model re-run as of two past dates with only the data known then, against what was actually paid. " +
+            "Payers given no value because they are not credentialed are left out of both sides. Within ±10% is the accuracy target.");
+        int r = BacktestSection(ws, 4, cols, data.Backtest, data.BacktestError);
+        if (data.Backtest2 is not null || data.Backtest2Error is not null)
+            r = BacktestSection(ws, r + 2, cols, data.Backtest2, data.Backtest2Error);
+        Fit(ws, cols, r, first: 40, min: 16);
+    }
+
+    private static int BacktestSection(IXLWorksheet ws, int row, int cols, BacktestView? view, string? error)
+    {
+        if (view is not { } bt)
         {
-            ws.Cell(4, 1).Value = ExcelTheme.SanitizeText(data.BacktestError ?? "Not run.");
-            ws.Column(1).Width = 100;
-            return;
+            ws.Cell(row, 1).Value = ExcelTheme.SanitizeText(error ?? "Not run.");
+            return row + 1;
         }
         var B = bt.Result;
-        int r = Pairs(ws, 4,
+        int r = Section(ws, row, cols, $"Forecast made on {Mdy(B.AsOf)}");
+        r = Pairs(ws, r,
         [
             ("Forecast as of", B.AsOf, null), ("Forecast", B.ForecastTotal, Money), ("Actual", B.ActualTotal, Money),
             ("Difference (forecast vs actual)", B.DifferencePct, "+0.0%;-0.0%;0.0%"), ("Average weekly miss", B.MeanAbsWeeklyMiss, "0%"),
@@ -486,7 +532,273 @@ public static class CashForecastExport
             new Col<BacktestWeek>("Week ending", w => w.WeekEnding), new("Forecast", w => w.Forecast, Money), new("Actual", w => w.Actual, Money),
             new("Difference", w => w.Forecast - w.Actual, Money),
         ], B.Weekly, total: ["Total", B.ForecastTotal, B.ActualTotal, B.ForecastTotal - B.ActualTotal]);
-        Fit(ws, cols, r, first: 40, min: 16);
+        return r;
+    }
+
+    // ------------------------------------------------------------------ the page's other tabs
+
+    /// <summary>The notes shown under the cards: last 13 weeks, the not-credentialed impact and the back-tests.</summary>
+    internal static List<string> SummaryNotes(CashForecastWorkbookData data)
+    {
+        var v = data.Forecast;
+        var notes = new List<string>
+        {
+            string.Format(Us, "Last {0} weeks actual, same payers as the forecast: {1:C0} a week, against {2:C0} a week forecast.",
+                v.ActualLast13Weeks.Count, v.Cards.ActualWeeklyAverage, v.Cards.WeeklyAverage),
+        };
+        if (data.Sheets?.Impact is { } im)
+        {
+            var who = string.Join(", ", im.Payers);
+            notes.Add(string.Format(Us,
+                "{0} {1} forecast at $0 because of the Not Credentialed rule, but paid {2:C0} in the last 13 weeks. " +
+                "Treated as normal payers, the {3}-week total is about {4:C0} instead of {5:C0}.",
+                who, im.Payers.Count > 1 ? "are" : "is", im.PaidLast13Weeks, v.Weekly.Count, im.TotalWithoutRule, im.TotalWithRule));
+        }
+        foreach (var bt in new[] { data.Backtest, data.Backtest2 })
+        {
+            if (bt?.Result.DifferencePct is not { } d || bt.CompleteWeeks < bt.Weeks) continue;
+            notes.Add(string.Format(Us, "A forecast made on {0} would have been {1:0.0%} {2} actual ({3}).",
+                Mdy(bt.Result.AsOf), Math.Abs(d), d < 0 ? "below" : "above", Math.Abs(d) <= 0.10 ? "within ±10%" : "outside ±10%"));
+        }
+        return notes;
+    }
+
+    private static string DosWeek(DateRange w) =>
+        w.From.ToString("MM/dd", CultureInfo.InvariantCulture) + "–" + w.To.ToString("MM/dd", CultureInfo.InvariantCulture);
+
+    private static void NotYetBilledSheet(XLWorkbook wb, ForecastView v, NotYetBilledView nyb)
+    {
+        int nw = v.Weekly.Count, gap = nyb.RecentWeeks.Count;
+        var rows = nyb.Rows;
+        var cols = new List<Col<NotYetBilledRow>>
+        {
+            new("Payer group", x => x.Group), new("Panel", x => x.TestCategory),
+            new($"Expected, {nyb.RunRateWeeks} weeks", x => x.ExpectedRunRateWeeks, Money), new("Normal week", x => x.NormalWeek, Money),
+        };
+        var total = new List<object?> { "Total", null, rows.Sum(x => x.ExpectedRunRateWeeks), rows.Sum(x => x.NormalWeek) };
+        for (int j = 0; j < gap; j++)
+        {
+            int jj = j;
+            cols.Add(new($"Billed: DOS {DosWeek(nyb.RecentWeeks[j])}", x => jj < x.Billed.Count ? x.Billed[jj] : 0, Money));
+            total.Add(rows.Sum(x => jj < x.Billed.Count ? x.Billed[jj] : 0));
+        }
+        for (int j = 0; j < gap; j++)
+        {
+            int jj = j;
+            cols.Add(new($"Missing: DOS {DosWeek(nyb.RecentWeeks[j])}", x => jj < x.Missing.Count ? x.Missing[jj] : 0, Money));
+            total.Add(rows.Sum(x => jj < x.Missing.Count ? x.Missing[jj] : 0));
+        }
+        cols.AddRange(
+        [
+            new("Yield", x => x.Yield, "0.0000"), new("Recent tests total", x => x.RecentTotal, Money),
+            new("Future tests total", x => x.FutureTotal, Money), new($"{nw}-week cash", x => x.RecentTotal + x.FutureTotal, Money),
+        ]);
+        total.AddRange([null, rows.Sum(x => x.RecentTotal), rows.Sum(x => x.FutureTotal), rows.Sum(x => x.RecentTotal + x.FutureTotal)]);
+
+        var ws = NewSheet(wb, "Not yet billed", ExcelTheme.TabBlue, Math.Max(cols.Count, nw + 3), "Tests not yet billed, and future tests",
+            $"Normal week = expected amount billed for DOS {Mdy(nyb.NormalFrom)} to {Mdy(nyb.NormalTo)}, divided by {nyb.RunRateWeeks}. " +
+            $"Recent tests = the shortfall against a normal week in the last {gap} weeks of DOS. Future tests = one normal week of tests in each forecast week." +
+            (Math.Abs(nyb.Factor - 1) > 1e-9 ? string.Format(Us, " Cash is × {0:0%} (test volume and include recent and future tests).", nyb.Factor) : ""));
+        int r = Section(ws, 4, cols.Count, "Summary");
+        r = Table(ws, r, cols, rows, total: total.ToArray());
+
+        foreach (var (title, pick, sumOf) in new (string, Func<NotYetBilledRow, IReadOnlyList<double>>, Func<NotYetBilledRow, double>)[]
+                 {
+                     ("Recent tests by forecast week", x => x.Recent, x => x.RecentTotal),
+                     ("Future tests by forecast week", x => x.Future, x => x.FutureTotal),
+                 })
+        {
+            var wc = new List<Col<NotYetBilledRow>> { new("Payer group", x => x.Group), new("Panel", x => x.TestCategory) };
+            var wt = new List<object?> { "Total", null };
+            for (int k = 0; k < nw; k++)
+            {
+                int kk = k;
+                wc.Add(new($"Week {k + 1} ({v.Weekly[k].WeekEnding.ToString("MM/dd", CultureInfo.InvariantCulture)})",
+                    x => kk < pick(x).Count ? pick(x)[kk] : 0, Money));
+                wt.Add(rows.Sum(x => kk < pick(x).Count ? pick(x)[kk] : 0));
+            }
+            wc.Add(new("Total", x => sumOf(x), Money));
+            wt.Add(rows.Sum(sumOf));
+            r = Section(ws, r + 1, wc.Count, title);
+            r = Table(ws, r, wc, rows, total: wt.ToArray());
+        }
+        ws.SheetView.FreezeColumns(2);
+        Fit(ws, Math.Max(cols.Count, nw + 3), r, first: 34, min: 14);
+    }
+
+    private static void WeeklyRatesSheet(XLWorkbook wb, ForecastView v)
+    {
+        var labels = v.AgeBuckets;
+        var rows = v.PaymentPatterns.Select(p => (Group: p.Group, Rates: p.WeeklyRateByAgeBucket)).ToList();
+        rows.Add(("All payers (used when a group has too few unpaid weeks)", v.PooledRate));
+        var cols = new List<Col<(string Group, IReadOnlyList<double> Rates)>> { new("Payer group", x => x.Group) };
+        for (int i = 0; i < labels.Count; i++)
+        {
+            int ii = i;
+            cols.Add(new("Week " + labels[i].Replace("-", " to ", StringComparison.Ordinal), x => ii < x.Rates.Count ? (double?)x.Rates[ii] : null, "0.0000"));
+        }
+        var ws = NewSheet(wb, "Weekly rates", ExcelTheme.TabBlue, cols.Count, "Weekly payment rates by payer group",
+            "Share of still-unpaid claims paid in a week, by the claim's age in weeks since the test. A group with too few unpaid weeks in a range uses the all-payer rate.");
+        int r = Table(ws, 4, cols, rows);
+        ws.SheetView.FreezeRows(4);
+        ws.SheetView.FreezeColumns(1);
+        Fit(ws, cols.Count, r, first: 44, min: 10);
+    }
+
+    private static void PaymentChanceSheet(XLWorkbook wb, ForecastView v, IReadOnlyList<PaymentChanceRow> chance)
+    {
+        int nw = v.Weekly.Count;
+        var cols = new List<Col<PaymentChanceRow>> { new("Payer group", x => x.Group), new("Age today (weeks)", x => x.AgeWeeks, Count) };
+        for (int k = 0; k < nw; k++)
+        {
+            int kk = k;
+            cols.Add(new($"Week {k + 1}", x => kk < x.Weekly.Count ? x.Weekly[kk] : 0, "0.0000"));
+        }
+        cols.Add(new($"Paid within {nw} weeks", x => x.PaidWithin, Pct));
+        var ws = NewSheet(wb, "Payment chance", ExcelTheme.TabBlue, cols.Count, "Chance of payment in each forecast week",
+            "For a claim of a given age today: weekly rate × chance it is still unpaid. Used for open claims (Claim detail) and for recent and future tests (Not yet billed).");
+        int r = Table(ws, 4, cols, chance, band: chance.Count <= 3000);
+        ws.SheetView.FreezeRows(4);
+        if (chance.Count > 0) ws.Range(4, 1, r - 1, cols.Count).SetAutoFilter();
+        Fit(ws, cols.Count, r, first: 40, min: 10);
+    }
+
+    private static void NotCredentialedSheet(XLWorkbook wb, ForecastView v, NotCredentialedImpact im)
+    {
+        const int cols = 5;
+        var who = string.Join(", ", im.Payers);
+        var ws = NewSheet(wb, "Not credentialed", ExcelTheme.TabRed, cols, $"What the Not Credentialed rule does to the forecast ({who})",
+            $"Two full runs of the model. Treated as normal payers gives {who} its own payer group like any other payer; every other rule is the same.");
+        int r = Pairs(ws, 4,
+        [
+            ($"Forecast, at $0 (the rule), {v.Weekly.Count} weeks", im.TotalWithRule, Money),
+            ("Treated as normal payers", im.TotalWithoutRule, Money),
+            ("Difference (what the rule leaves out)", im.TotalWithoutRule - im.TotalWithRule, Money),
+            ($"Paid by {who}, last 13 weeks", im.PaidLast13Weeks, Money),
+        ]);
+        var pairs = im.WithRule.Select((w, i) => (W: w, O: i < im.WithoutRule.Count ? im.WithoutRule[i].Total : 0)).ToList();
+        r = Section(ws, r + 1, cols, "Forecast");
+        r = Table(ws, r,
+        [
+            new Col<(WeeklyForecast W, double O)>("Week", x => x.W.Week, Count), new("Week ending", x => x.W.WeekEnding),
+            new("At $0 (the rule)", x => x.W.Total, Money), new("Treated as normal payers", x => x.O, Money), new("Difference", x => x.O - x.W.Total, Money),
+        ], pairs, total: ["Total", null, im.TotalWithRule, im.TotalWithoutRule, im.TotalWithoutRule - im.TotalWithRule]);
+
+        var a = im.ActualLast13Weeks;
+        r = Section(ws, r + 1, cols, "Actual deposits, last 13 weeks");
+        r = Table(ws, r,
+        [
+            new Col<ActualWeek>("Week ending", h => h.WeekEnding), new("Forecast payers", h => h.Total, Money),
+            new("Not credentialed", h => h.NotCredentialed, Money), new("Total", h => h.Total + h.NotCredentialed, Money),
+        ], a, total: ["Total", a.Sum(h => h.Total), a.Sum(h => h.NotCredentialed), a.Sum(h => h.Total + h.NotCredentialed)]);
+
+        if (im.Backtests.Count > 0)
+        {
+            r = Section(ws, r + 1, cols, $"Past-date check with {who} as normal payers");
+            r = Table(ws, r,
+            [
+                new Col<ImpactBacktest>("Made on", b => b.AsOf), new("Forecast", b => b.Forecast, Money), new("Actual", b => b.Actual, Money),
+                new("Difference", b => b.DifferencePct, "+0.0%;-0.0%;0.0%"),
+            ], im.Backtests);
+        }
+        Fit(ws, cols, r, first: 40, min: 18);
+    }
+
+    private static void MonthlyTrendSheet(XLWorkbook wb, ForecastView v, IReadOnlyList<MonthlyTrendRow> rows)
+    {
+        bool nc = rows.Any(m => m.NcClaims > 0);
+        static double? Rate(double c, double e) => e > 0 ? c / e : null;
+        var cols = new List<Col<MonthlyTrendRow>>
+        {
+            new("Month", m => m.Month), new("Claims", m => m.Claims, Count), new("Expected", m => m.Expected, Money),
+            new("Collected", m => m.Collected, Money), new("Collected %", m => Rate(m.Collected, m.Expected), Pct),
+        };
+        double ce = rows.Sum(m => m.Expected), cc = rows.Sum(m => m.Collected);
+        var total = new List<object?> { "Total", rows.Sum(m => m.Claims), ce, cc, Rate(cc, ce) };
+        if (nc)
+        {
+            cols.AddRange(
+            [
+                new("Not credentialed: claims", m => m.NcClaims, Count), new("Not credentialed: expected", m => m.NcExpected, Money),
+                new("Not credentialed: collected", m => m.NcCollected, Money), new("Not credentialed: collected %", m => Rate(m.NcCollected, m.NcExpected), Pct),
+            ]);
+            double ne = rows.Sum(m => m.NcExpected), nco = rows.Sum(m => m.NcCollected);
+            total.AddRange([rows.Sum(m => m.NcClaims), ne, nco, Rate(nco, ne)]);
+        }
+        var ws = NewSheet(wb, "Monthly trend", ExcelTheme.TabGold, cols.Count, "Expected and collected by month of test",
+            $"Billed insurance claims by month of test (DOS), up to {Mdy(v.AsOf)}. Recent months are still being paid." +
+            (nc ? " Not-credentialed payers are shown apart." : ""));
+        int r = Table(ws, 4, cols, rows, total: total.ToArray());
+        ws.SheetView.FreezeRows(4);
+        Fit(ws, cols.Count, r, first: 14, min: 16);
+    }
+
+    private static void AssumptionsSheet(XLWorkbook wb, IReadOnlyList<AssumptionRow> rows)
+    {
+        var ws = NewSheet(wb, "Assumptions", ExcelTheme.TabGreen, 4, "Assumptions",
+            "What-if settings can be changed for the page under Assumptions on the Forecast tab; the others come from the lab's configuration.");
+        int r = Table(ws, 4,
+        [
+            new Col<AssumptionRow>("Setting", a => a.Setting), new("Value", a => a.Value),
+            new("Change it", a => a.Live ? "What-if" : "Lab configuration"), new("What it does", a => a.WhatItDoes),
+        ], rows);
+        ws.Column(1).Width = 40;
+        ws.Column(2).Width = 44;
+        ws.Column(3).Width = 18;
+        ws.Column(4).Width = 90;
+        ws.Range(5, 2, Math.Max(5, r), 4).Style.Alignment.WrapText = true;
+    }
+
+    /// <summary>The page's "How it works" steps and its reconciliation checks, computed from the same run.</summary>
+    internal static IReadOnlyList<(string Check, double Left, double Right)> Checks(ForecastView v, NotYetBilledView nyb)
+    {
+        var wk = v.Weekly;
+        var groups = v.ByPayerGroup.Sum(g => g.Total) + wk.Sum(w => w.RecentNotBilled + w.PaidNotPosted);
+        return
+        [
+            ($"Weekly rows add up to the {wk.Count}-week total", wk.Sum(w => w.Total), v.Cards.Total),
+            ("By insurer group (with recent tests and paid, not posted) = total", groups, v.Cards.Total),
+            ("Not yet billed: recent tests = weekly column", nyb.Rows.Sum(x => x.RecentTotal), wk.Sum(w => w.RecentNotBilled)),
+            ("Not yet billed: future tests = weekly column", nyb.Rows.Sum(x => x.FutureTotal), wk.Sum(w => w.NewBillings)),
+        ];
+    }
+
+    private static void HowItWorksSheet(XLWorkbook wb, ForecastView v, NotYetBilledView nyb)
+    {
+        var P = v.Params;
+        string Pc(string k) => P.GetValueOrDefault(k) is double d ? d.ToString("0%", CultureInfo.InvariantCulture) : Convert.ToString(P.GetValueOrDefault(k), CultureInfo.InvariantCulture) ?? "";
+        var method = v.ExpectedAmountMethod switch
+        {
+            LabForecastConfig.ExpectedGroupPanelMode => "Sum of the most common insurance line payment (mode) for each CPT on the claim, by payer group and panel.",
+            LabForecastConfig.ExpectedPayerGroupMode => "Sum of the most common payment for each CPT by payer group.",
+            LabForecastConfig.ExpectedFeeSchedule => "Fee schedule rate × units for each CPT on the claim.",
+            _ => "Sum of the most common paid amount for each CPT on the claim.",
+        };
+        var steps = new (string, string, string)[]
+        {
+            ("1. Expected amount", method, "Claim detail"),
+            ("2. Yield", $"Insurance paid ÷ expected amount on paid claims with DOS in the last {P.GetValueOrDefault("yield_months")} months, by payer group and panel. " +
+                $"Under {P.GetValueOrDefault("min_paid_for_yield")} paid claims, the payer group yield, else the overall yield, is used.", "Payment patterns"),
+            ("3. Share counted", $"Open billed claims 100%; denials being worked {Pc("denial_working_share")}; paid, not posted {Pc("paid_not_posted_share")}; excluded classes 0%.", "Assumptions; Open claims"),
+            ("4. Chance of payment each week", "Weekly rate for the payer group at the claim's age × chance it is still unpaid.", "Weekly rates; Payment chance"),
+            ("5. Cash from open claims", "Expected amount × yield × share counted × chance of payment.", "Claim detail"),
+            ("6. Recent tests not yet billed", $"For each of the last {nyb.RecentWeeks.Count} weeks: normal week − amount already billed (never below 0). Then steps 2 and 4.", "Not yet billed"),
+            ("7. Future tests", "One normal week of tests in each forecast week, starting at age 0. Then steps 2 and 4.", "Not yet billed"),
+            ("8. Total", $"Steps 5 + 6 + 7 for each week. Week 1 is {Mdy(v.AsOf.AddDays(1))} to {Mdy(v.Weekly[0].WeekEnding)}.", "Weekly"),
+        };
+        var ws = NewSheet(wb, "How it works", ExcelTheme.TabGreen, 4, "How the forecast is calculated", null);
+        int r = Table(ws, 3, [new Col<(string, string, string)>("Step", s => s.Item1), new("Calculation", s => s.Item2), new("Sheet", s => s.Item3)], steps);
+        r = Section(ws, r + 1, 4, "Checks");
+        r = Table(ws, r,
+        [
+            new Col<(string Check, double Left, double Right)>("Check", c => c.Check), new("This value", c => c.Left, ExcelTheme.AccountingNumberFormat2),
+            new("Should equal", c => c.Right, ExcelTheme.AccountingNumberFormat2), new("Result", c => Math.Abs(c.Left - c.Right) < 0.01 ? "Match" : "Different"),
+        ], Checks(v, nyb));
+        ws.Column(1).Width = 58;
+        ws.Column(2).Width = 90;
+        ws.Column(3).Width = 26;
+        ws.Column(4).Width = 14;
+        ws.Range(4, 2, r, 2).Style.Alignment.WrapText = true;
     }
 
     private static void PerformanceSheet(XLWorkbook wb, PerformanceView pv, PerformanceQuery? q)

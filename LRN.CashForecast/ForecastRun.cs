@@ -33,6 +33,10 @@ public sealed class ForecastRun
     public bool YieldTooFewPaid => YieldPaidClaims < Params.MinPaidForYield;
     public required IReadOnlyList<RunRateRow> RunRate { get; init; }
     public required IReadOnlyList<RecentShortfallRow> RecentShortfall { get; init; }
+    /// <summary>What was already billed in each recent DOS week, per run-rate row (Not Yet Billed sheet).</summary>
+    public IReadOnlyList<RecentBilledRow> RecentBilled { get; init; } = [];
+    /// <summary>Weekly payment rate by age bucket per payer group (missing group: <see cref="PooledRate"/>).</summary>
+    public IReadOnlyDictionary<string, IReadOnlyList<double>> GroupRates { get; init; } = new Dictionary<string, IReadOnlyList<double>>();
     public required IReadOnlyList<ForecastClassTotal> OpenClaimClasses { get; init; }
     /// <summary>One row per open billed claim.</summary>
     public required IReadOnlyList<ClaimForecast> Detail { get; init; }
@@ -59,7 +63,12 @@ public sealed record PayerGroupPattern(
 
 public sealed record RunRateRow(string Group, string TestCategory, double ExpectedPerWeek, double Yield, IReadOnlyList<double> Weekly);
 
-public sealed record RecentShortfallRow(DateOnly DosWeekEnding, string Group, string TestCategory, double MissingExpected, double Cash);
+/// <param name="Weekly">The shortfall's cash by forecast week (before include_unbilled × volume_factor).</param>
+public sealed record RecentShortfallRow(DateOnly DosWeekEnding, string Group, string TestCategory, double MissingExpected, double Cash,
+    IReadOnlyList<double>? Weekly = null);
+
+/// <summary>Expected amount already billed in one recent DOS week (j = 1 latest) for a group and test category with a run-rate.</summary>
+public sealed record RecentBilledRow(int WeeksBack, DateOnly DosWeekEnding, string Group, string TestCategory, double Billed);
 
 public sealed record ForecastClassTotal(string ForecastClass, int Claims, double Expected);
 
@@ -70,7 +79,11 @@ public sealed record ClaimForecast(
     IReadOnlyList<double> Weekly);
 
 /// <summary>Actual dated insurance payments in one week (Saturday after as-of .. Friday when as-of is a Friday).</summary>
-public sealed record ActualWeek(DateOnly WeekEnding, double FromClaimsBilledByAsOf, double FromLaterClaims, double Total);
+/// <param name="Total">Payments of the payers the forecast covers: not-credentialed payers (forecast at $0) are left out,
+/// as the PNC reporting team does, so actuals and back-tests compare like with like.</param>
+/// <param name="NotCredentialed">Payments of not-credentialed payers that week (not in <paramref name="Total"/>).</param>
+public sealed record ActualWeek(DateOnly WeekEnding, double FromClaimsBilledByAsOf, double FromLaterClaims, double Total,
+    double NotCredentialed = 0);
 
 public sealed record BacktestWeek(DateOnly WeekEnding, double Forecast, double Actual);
 

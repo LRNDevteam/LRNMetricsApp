@@ -243,6 +243,7 @@ public static class ForecastEngine
 
         var LAG = new double[NW];
         var lagRows = new List<RecentShortfallRow>();
+        var billedRows = new List<RecentBilledRow>();
         for (int j = 1; j <= P.RunRateGapWeeks; j++)
         {
             var a = A.AddDays(-7 * j);
@@ -259,17 +260,19 @@ public static class ForecastEngine
             }
             foreach (var (g, t) in volKeys)
             {
+                billedRows.Add(new RecentBilledRow(j, b, g, t, have.GetValueOrDefault((g, t))));
                 double miss = Math.Max(vol[(g, t)] - have.GetValueOrDefault((g, t)), 0.0);
                 if (miss <= 0) continue;
                 double y = Yld(g, t), s = 1.0, cash = 0.0;
+                var cw = new double[NW];
                 for (int k = 0; k < NW; k++)
                 {
                     double h = Hz(g, k + j - 1);
                     double v = miss * y * s * h;
-                    LAG[k] += v; cash += v;
+                    LAG[k] += v; cash += v; cw[k] = v;
                     s *= 1 - h;
                 }
-                lagRows.Add(new RecentShortfallRow(b, g, t, miss, cash));
+                lagRows.Add(new RecentShortfallRow(b, g, t, miss, cash, cw));
             }
         }
 
@@ -316,6 +319,7 @@ public static class ForecastEngine
                 Sum(LAG), Sum(NEW), Sum(weekly.Select(w => w.Total))),
             NonpayingPayers = nonpay.Values.OrderBy(x => -x.Expected).ToList(),
             Groups = groups, PooledRate = pool, YieldOverall = yAll, YieldPaidClaims = acc.GetValueOrDefault(KeyAll).N, RunRate = newRows, RecentShortfall = lagRows,
+            RecentBilled = billedRows, GroupRates = HZ.ToDictionary(kv => kv.Key, kv => (IReadOnlyList<double>)kv.Value, StringComparer.Ordinal),
             OpenClaimClasses = classes, Detail = detail, ClaimsInHistory = hh.Count, ClaimsBilled = H.Count,
             AgedFromDosFallback = fromDosFallback,
         };
@@ -329,13 +333,15 @@ public static class ForecastEngine
         {
             var a = asOf.AddDays(7 * k);
             var b = a.AddDays(7);
-            double old = 0.0, neu = 0.0;
+            double old = 0.0, neu = 0.0, nc = 0.0;
             foreach (var c in claims)
                 if (c.Type == "insurance" && c.InsPaid > 0 && c.PaymentDate is { } pd && a < pd && pd <= b)
                 {
-                    if (c.Dos <= asOf) old += c.InsPaid; else neu += c.InsPaid;
+                    // Not-credentialed payers are forecast at $0: their payments are reported apart, not compared.
+                    if (c.NotCredentialed) nc += c.InsPaid;
+                    else if (c.Dos <= asOf) old += c.InsPaid; else neu += c.InsPaid;
                 }
-            outList.Add(new ActualWeek(b, old, neu, old + neu));
+            outList.Add(new ActualWeek(b, old, neu, old + neu, nc));
         }
         return outList;
     }

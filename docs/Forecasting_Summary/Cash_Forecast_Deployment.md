@@ -20,10 +20,11 @@ nothing to users until a lab is switched on (section 5). The weekly workbook is 
 | Cash Forecast Mapping screen | `CashForecastConfigController`, `Views/CashForecastConfig`, `wwwroot/js/cash-forecast-config.js` | New admin screen under Master Values |
 | Menu row | `LRNMaster\03_CashForecast_Menus.sql` (MenuItems, under Master Values) | Menu shows the screen to admins after the menu cache refreshes (up to 30 min, or recycle) |
 | Forecast API | `CashForecastController` (POST `/CashForecast/Run`, `/Backtest`, `/Performance`, `/Drill`), `CashForecastService` | Signed-in users only, anti-forgery token required. Refuses a lab the user is not assigned (full admins: every lab but unassigned demo labs), and a lab unless `EnableCashForecast` is on and its mapping is marked ready (full admins can preview) |
-| Forecast page | `/CashForecast` (`Views/CashForecast/Index.cshtml`, `wwwroot/js/cash-forecast.js`, `wwwroot/js/cash-forecast-performance.js`): Forecast and Performance tabs | Users see their own labs that are switched on; admins see every lab with a "Preview" badge on those not switched on |
-| Downloads | GET `/CashForecast/ExportExcel`, `/WeeklyCsv`, `/PerformanceCsv`, `/ClaimDetailCsv` (`Services/CashForecast/CashForecastExport.cs`); **Download** menu on the page | Same lab access as the API. The workbook has Summary, Weekly, By insurer group, Open claims, Insurers that do not pay, Payment patterns, Back-test and Performance sheets, plus **Claim detail** for users allowed claim-level data. The claim CSV is refused (403) to everyone else |
+| Forecast page | `/CashForecast` (`Views/CashForecast/Index.cshtml`, `wwwroot/css/cash-forecast.css`, `wwwroot/js/cash-forecast.js`, `cash-forecast-performance.js`, `cash-forecast-sheets.js`) | Shows the lab chosen in the lab menu at the top (no lab picker on the page). A lab not switched on shows a message listing the user's labs that are; admins can open any lab, with a "Preview" badge |
+| Downloads | **Download Excel** button on the page: GET `/CashForecast/ExportExcel` (`Services/CashForecast/CashForecastExport.cs`). `/WeeklyCsv`, `/PerformanceCsv`, `/ClaimDetailCsv` still answer but the page no longer offers them | Same lab access as the API. The workbook has every tab of the page: Summary, Weekly, By insurer group, Open claims, Insurers that do not pay, Payment patterns, Back-test (two dates), Not yet billed, Weekly rates, Payment chance, Not credentialed, Monthly trend, Assumptions, How it works, Performance, plus **Claim detail** for users allowed claim-level data |
+| AI key insights (optional) | POST `/CashForecast/AiInsights` (`Services/CashForecast/CashForecastAi.cs`, `wwwroot/js/cash-forecast-ai.js`, project reference to `LRN.Foundry.Shared`); settings `CashForecast:Ai:Enabled` (false) and the `Foundry` section in `appsettings.json` | Off: no boxes, no calls. On: a "Key insights (AI)" box at the top of every tab, written when the tab is opened from that tab's aggregates (no claim IDs or rows), with a loading state and a Hide / Show toggle remembered in the browser. Needs the key (section 4) |
 | Claim-level role gate | Setting `CashForecast:ClaimExportRoles` (optional) | Full admins always may download claim detail; add role names here to allow others. Not set = full admins only |
-| View-only roles | `ViewOnlyRoleFilter` default allow list | The four read-only forecast POSTs are allowed for view-only roles (Lab User). If the server sets `ViewOnly:AllowedPosts`, that list replaces the defaults: add `cashforecast/run`, `cashforecast/backtest`, `cashforecast/performance`, `cashforecast/drill` to it |
+| View-only roles | `ViewOnlyRoleFilter` default allow list | The seven read-only forecast POSTs are allowed for view-only roles (Lab User). If the server sets `ViewOnly:AllowedPosts`, that list replaces the defaults: add `cashforecast/run`, `cashforecast/backtest`, `cashforecast/performance`, `cashforecast/drill`, `cashforecast/sheets`, `cashforecast/claimrows`, `cashforecast/aiinsights` to it |
 | Forecast menu row | `Database\CashForecast\LRNMaster\03_CashForecast_Menus.sql` (Analytics > Cash Forecast) | Shown only while the active lab has `EnableCashForecast` (both the database menu and the fallback navbar) |
 | Report Board entry | `ReportCatalog` ("Cash Forecast", flag `EnableCashForecast`) | None until the report tracker returns a "Cash Forecast" column (section 6) |
 | Stored weekly workbooks on the page | GET `/CashForecast/WeeklyWorkbooks`, `/WeeklyWorkbook` (`Services/CashForecast/CashForecastWeeklyWorkbooks.cs`, read-only on LRNMaster's snapshot index and the snapshot container) | The **Download** menu lists the lab's last 8 stored workbooks once there are any. Same lab access as the page. Uses the snapshot reader the site already has (`MasterDataSnapshot` settings) |
@@ -39,7 +40,7 @@ nothing to users until a lab is switched on (section 5). The weekly workbook is 
 - [ ] Commit the developer package itself (`Cash_Forecast_Developer_Package/*.csv, *.json`).
       `tests/LRN.CashForecast.Tests` links the golden files from there, so the tests do not build without it.
       The walkthrough `.mp4` (41 MB) is optional; leave it out if the repo should stay small.
-- [ ] `dotnet test tests/LRN.CashForecast.Tests`: all tests pass (243 at the time of writing).
+- [ ] `dotnet test tests/LRN.CashForecast.Tests`: all tests pass (250 at the time of writing).
 - [ ] LRNMaster compatibility level is 130 or higher (the scripts use `ISJSON` and `OPENJSON`):
       `SELECT compatibility_level FROM sys.databases WHERE name = 'LRNMaster';`
 
@@ -134,8 +135,12 @@ are read as blank.
       ```json
       "CashForecast": { "ClaimExportRoles": [ "Lab Admin" ] }
       ```
-- [ ] If `appsettings.Production.json` sets `ViewOnly:AllowedPosts`, add the four `cashforecast/...` entries listed
+- [ ] If `appsettings.Production.json` sets `ViewOnly:AllowedPosts`, add the seven `cashforecast/...` entries listed
       in section 1 to it, or Lab Users get "view-only access" errors on the forecast page.
+- [ ] Optional, the AI key insights: in `appsettings.Production.json` set `"CashForecast": { "Ai": { "Enabled": true } }`
+      (merge with `ClaimExportRoles` if that is set), and make the Foundry key available to the site: Key Vault secret
+      `lrn-foundry-api-key` in the vault named by the site's `KeyVault:Uri` (the site's app identity needs Get on secrets),
+      or the `FOUNDRY_API_KEY` environment variable on the app pool. Leave it off and the page works without the insight boxes.
 - [ ] Check: sign in and open two or three existing pages (Home, Collection Summary, Forecasting Summary).
       They behave exactly as before. The app log shows no startup error.
 - [ ] Check the new screen: as an admin open Master Values > Cash Forecast Mapping, pick PNC,
@@ -154,15 +159,24 @@ are read as blank.
   3. Compare the test forecast with the reporting team's latest workbook for the same as-of date, and check the
      payers listed as not paying with the billing team.
   4. Tick **Mapping ready** and **Save**.
-- [ ] Check the forecast page as an admin: open `/lrnAnalytics/CashForecast?lab=PNC`.
+- [ ] Check the forecast page as an admin: pick PNC in the lab menu at the top and open `/lrnAnalytics/CashForecast`.
+      The page header shows PNC; switching the lab menu to a lab without Cash Forecast shows the "not switched on" message.
   1. The cards and weekly table load; the "Recent tests not yet billed" and Total rows of the insurer group table match the 13-week total.
   2. Back-test from two past dates at least 13 weeks before the data date (the default, as-of − 91 days, is one).
      Both should show **within ±10%** (Part 10's acceptance). Record the dates and differences in the plan.
   3. Open the Performance tab. The 13-week forecast card equals the Forecast tab's total for every view and
      breakdown, and clicking a row opens its detail.
-  4. **Download > Excel workbook** opens in Excel with every sheet listed in section 1, including Claim detail
-     (you are an admin). Its Weekly total equals the page's 13-week total. The weekly, performance and claim CSVs
-     download too.
+  4. Amounts show in full ($1,264,207, not $1.26M). The Carelon note and the two back-tests appear on the Forecast tab.
+     Open each new tab: Not yet billed, Rates & payment chance, Claim detail (admins / claim-export roles only),
+     Not credentialed (PNC only), Monthly trend, Assumptions & how it works. Under How it works, every check shows Match.
+     On Rates & payment chance the columns line up, the payer group column stays put when scrolling sideways.
+  5. **Download Excel** opens in Excel with every sheet listed in section 1, including Claim detail
+     (you are an admin). Its Weekly total equals the page's 13-week total; How it works shows Match four times.
+  6. On the first load a grey skeleton shows until the cards appear; moving a what-if slider shows "Recalculating the
+     forecast…" at the top until the numbers update.
+  7. If the AI key insights are on: each tab opens with a **Key insights (AI)** box that shows a loading state, then a
+     headline and 3 to 5 insights within a minute (the Forecast tab's quotes the page's 13-week total and a confidence).
+     **Hide** collapses the box on every tab and stays hidden after a reload; **Show** brings it back.
 
 ## 5. Switch the page on for the pilot lab
 
@@ -173,9 +187,9 @@ Do this once the checks in section 4 pass and billing agrees with the numbers.
 - [ ] Recycle the app pool, so the lab flag is read and the menu cache (30 minutes) is refreshed.
 - [ ] Check as a non-admin user assigned PNC (for example a Lab User):
   1. With PNC picked, Analytics shows **Cash Forecast**; with another lab picked it does not.
-  2. The page lists only their labs that are switched on, and the forecast, back-test and Performance tab work.
-  3. **Download** offers the workbook, weekly and performance CSVs; the workbook has no Claim detail sheet, and
-     Claim detail (CSV) is not offered unless their role is in `CashForecast:ClaimExportRoles`.
+  2. The page shows PNC (from the lab menu at the top), and the forecast, back-test and Performance tab work.
+  3. **Download Excel** gives the workbook without a Claim detail sheet, and there is no Claim detail tab, unless
+     their role is in `CashForecast:ClaimExportRoles`.
 
 ## 6. Weekly workbook (LRN.SnapshotGenerator)
 

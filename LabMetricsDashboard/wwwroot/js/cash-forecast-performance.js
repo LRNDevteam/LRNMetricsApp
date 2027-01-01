@@ -47,21 +47,31 @@
         $('cfp-p-by').innerHTML = opt('', 'Nothing', S.by) + S.dims.filter(function (d) { return d !== S.dim; }).map(function (d) { return opt(d, LABEL[d] || d, S.by); }).join('');
     }
 
+    /**
+     * The tab's status line. kind: 'loading' (spinner), 'text' (plain message), 'error' (HTML alert); no message hides it.
+     * The spinner is drawn by the cfp-loading class, so it is set only while loading, never left on an empty line.
+     */
+    function status(msg, kind) {
+        var el = $('cfp-perf-status');
+        el.className = msg ? (kind === 'loading' ? 'cfp-loading' : '') : 'd-none';
+        if (kind === 'error') el.innerHTML = msg; else el.textContent = msg || '';
+    }
+
     function load() {
-        if (!S.dim) { $('cfp-perf-status').textContent = 'No performance dimensions in this lab\'s data.'; return; }
+        if (!S.dim) { status('No performance dimensions in this lab\'s data.', 'text'); return; }
         S.stale = false;
         var seq = ++S.seq, req = page.runRequest();
         req.dim = S.dim; req.by = S.by || null; req.show = S.show; req.minMatured = S.minN; req.search = S.q || null; req.sort = S.sort; req.limit = 300;
         $('cfp-perf-body').classList.add('busy');
-        $('cfp-perf-status').textContent = 'Loading…';
+        status('Loading…', 'loading');
         page.post(PERF_URL, req).then(function (res) {
             if (seq !== S.seq) return;
-            $('cfp-perf-status').textContent = '';
+            status(null);
             render(res.result.view);
             if (S.sel !== null && !S.by) drill(S.sel); else $('cfp-p-drill').innerHTML = '';
         }).catch(function (err) {
             if (seq !== S.seq) return;
-            $('cfp-perf-status').innerHTML = '<div class="alert alert-warning small py-2">' + esc(err.message) + '</div>';
+            status('<div class="alert alert-warning small py-2">' + esc(err.message) + '</div>', 'error');
         }).then(function () { if (seq === S.seq) $('cfp-perf-body').classList.remove('busy'); });
     }
 
@@ -69,6 +79,7 @@
 
     function render(v) {
         S.view = v; S.rows = v.rows;
+        if (page.aiChanged) page.aiChanged('performance');   // the AI insights follow the view shown
         var unitL = v.unit === 'line' ? 'Lines' : 'Claims', dl = LABEL[v.dimension], bl = v.by ? LABEL[v.by] : '', sm = v.summary;
         var name = dl + (v.by ? ' × ' + bl : '');
         $('cfp-perf-body').classList.remove('d-none');

@@ -21,6 +21,15 @@
         ['nonpay_min_age_days', 'Does not pay: youngest claim age used (days)'], ['nonpay_max_paid_rate', 'Does not pay: flagged below this share of claims paid'],
         ['nonpay_max_yield', 'Does not pay: flagged below this share of money paid'], ['timely_filing_days', 'Open claims older than this count as zero (days)'],
         ['run_rate_weeks', 'Weeks averaged to find a normal week of new tests'], ['run_rate_gap_weeks', 'Latest weeks left out of that average'], ['horizon_weeks', 'Number of weeks to forecast']];
+    // Chart look for this page: the page font, muted axis text, light gridlines, round legend markers.
+    if (window.Chart && Chart.defaults) {
+        try {
+            Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;
+            Chart.defaults.color = '#66737B';
+            if (Chart.defaults.scale && Chart.defaults.scale.grid) Chart.defaults.scale.grid.color = '#EEF1F4';
+            Chart.defaults.plugins.legend.labels.usePointStyle = true;
+        } catch (e) { /* older Chart.js: keep its defaults */ }
+    }
     var KIND = {};
     PARAM_INFO.forEach(function (p) { KIND[p.name] = p.kind; });
 
@@ -30,9 +39,10 @@
 
     function $(id) { return document.getElementById(id); }
     function esc(s) { return String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+    /** Full dollar amounts everywhere (no $K / $M short forms); cents when asked (money(v, 'c')). */
     function money(v, k) {
-        var a = Math.abs(v || 0), s = v < 0 ? '-' : '';
-        if (k === 'k') return a >= 1e6 ? s + '$' + (a / 1e6).toFixed(2) + 'M' : a >= 1e3 ? s + '$' + (a / 1e3).toFixed(a >= 1e5 ? 0 : 1) + 'K' : s + '$' + a.toFixed(0);
+        var a = Math.abs(v || 0), s = v < 0 && Math.round(a * (k === 'c' ? 100 : 1)) !== 0 ? '-' : '';
+        if (k === 'c') return s + '$' + a.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
         return s + '$' + a.toLocaleString('en-US', { maximumFractionDigits: 0 });
     }
     function pct(v, d) { return v === null || v === undefined || isNaN(v) ? '—' : (v * 100).toFixed(d === undefined ? 1 : d) + '%'; }
@@ -42,11 +52,26 @@
     function sum(a, f) { return a.reduce(function (s, x) { return s + (f ? f(x) : x); }, 0); }
     function addDays(iso, n) { var d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
 
-    function table(el, cols, rows, foot) {
-        el.innerHTML = '<thead class="table-light"><tr>' + cols.map(function (c) { return '<th class="' + (c.l ? 'l' : '') + '">' + esc(c.t) + '</th>'; }).join('') + '</tr></thead><tbody>' +
-            rows.map(function (r) { return '<tr>' + cols.map(function (c) { return '<td class="' + (c.l ? 'l' : '') + '">' + c.f(r) + '</td>'; }).join('') + '</tr>'; }).join('') +
-            (foot || []).map(function (f) { return '<tr class="' + (f.cls || 'tot') + '">' + f.cells.map(function (x, i) { return '<td class="' + (cols[i].l ? 'l' : '') + '">' + x + '</td>'; }).join('') + '</tr>'; }).join('') +
+    /**
+     * Renders a table. A column: t (header), f(row) (cell HTML), l (left-aligned text), cls (extra cell class),
+     * st(row) (inline style, e.g. heat shading). opts.groups: a header row above, [{ t, span }].
+     */
+    function table(el, cols, rows, foot, opts) {
+        var cl = function (c) { return (c.l ? 'l' : '') + (c.cls ? ' ' + c.cls : ''); };
+        var groups = opts && opts.groups ? '<tr class="grp">' + opts.groups.map(function (g) { return '<th colspan="' + (g.span || 1) + '">' + esc(g.t) + '</th>'; }).join('') + '</tr>' : '';
+        el.innerHTML = '<thead>' + groups + '<tr>' + cols.map(function (c) { return '<th class="' + cl(c) + '">' + esc(c.t) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+            rows.map(function (r) {
+                return '<tr>' + cols.map(function (c) { var s = c.st ? c.st(r) : ''; return '<td class="' + cl(c) + '"' + (s ? ' style="' + s + '"' : '') + '>' + c.f(r) + '</td>'; }).join('') + '</tr>';
+            }).join('') +
+            (foot || []).map(function (f) { return '<tr class="' + (f.cls || 'tot') + '">' + f.cells.map(function (x, i) { return '<td class="' + cl(cols[i] || {}) + '">' + x + '</td>'; }).join('') + '</tr>'; }).join('') +
             '</tbody>';
+    }
+
+    /** Teal shading for a share (0..max): readable text, stronger colour for higher values. */
+    function heat(v, max) {
+        if (v === null || v === undefined || isNaN(v) || v <= 0) return '';
+        var a = Math.min(1, v / (max || 0.5)) * 0.55 + 0.04;
+        return 'background:rgba(15,107,102,' + a.toFixed(3) + ')' + (a > 0.42 ? ';color:#fff' : '');
     }
 
     function alertBox(msg, kind) {
@@ -74,6 +99,8 @@
     function run(refresh) {
         var seq = ++S.seq;
         $('cfp-body').classList.add('busy');
+        // First load: the skeleton shows; later runs: a "Recalculating" bar over the page.
+        if (S.last) $('cfp-busy').classList.remove('d-none');
         return post(RUN_URL, { lab: LAB, asOf: S.asOf, params: S.overrides, refresh: !!refresh }).then(function (res) {
             if (seq !== S.seq) return;          // a newer request is on its way
             if (S.labParams === null && Object.keys(S.overrides).length === 0) S.labParams = res.result.params;
@@ -85,7 +112,7 @@
             listeners.forEach(function (fn) { try { fn(res); } catch (e) { if (window.console) console.error(e); } });
         }).catch(function (err) {
             if (seq !== S.seq) return;
-            if (!S.last) { $('cfp-status').className = 'alert alert-warning'; $('cfp-status').textContent = err.message; }
+            if (!S.last) { $('cfp-status').className = 'alert alert-warning'; $('cfp-status').textContent = err.message; $('cfp-skel').classList.add('d-none'); }
             else {
                 // Back to the last what-ifs the server accepted, so the next change does not fail the same way.
                 alertBox(err.message + ' The previous values are kept.');
@@ -94,18 +121,20 @@
                 syncControls(S.last.result);
             }
         }).then(function () {
-            if (seq === S.seq) $('cfp-body').classList.remove('busy');
+            if (seq === S.seq) { $('cfp-body').classList.remove('busy'); $('cfp-busy').classList.add('d-none'); }
         });
     }
 
     function render(res) {
         var r = res.result, P = r.params, c = r.cards, wk = r.weekly, nw = wk.length;
-        $('cfp-status').className = 'small text-muted mb-2';
+        $('cfp-status').className = 'cfp-meta mb-3';
         var read = new Date(res.dataReadAtUtc);
-        $('cfp-status').innerHTML = 'Data read ' + esc(read.toLocaleString()) + ' · mapping version ' + esc(res.configVersion) +
+        $('cfp-status').innerHTML = '<i class="bi bi-calendar-check"></i> As of <b>' + mdy(r.asOf) + '</b> · latest date in the data ' + mdy(r.lastDataDate) +
+            ' · data read ' + esc(read.toLocaleString()) + ' · mapping version ' + esc(res.configVersion) +
             (res.preview ? ' <span class="badge bg-warning text-dark ms-1" title="Only full admins see this lab before its page is switched on and its mapping is marked ready.">Preview: ' +
                 esc(!res.labEnabled ? 'page not switched on for this lab' : 'mapping not marked ready') + '</span>' : '');
         $('cfp-body').classList.remove('d-none');
+        $('cfp-skel').classList.add('d-none');
 
         $('cfp-note').innerHTML = 'Insurance money expected in each of the ' + nw + ' weeks after <b>' + mdy(r.asOf) + '</b>' + (r.client ? ' · ' + esc(r.client) : '') +
             '. For every claim still waiting for payment it asks: will it be paid, when, and how much? Will it be paid: insurers that do not pay, ' +
@@ -123,15 +152,16 @@
             (issues.length ? '<div class="alert alert-warning small py-2"><b>Data checks:</b> ' +
             issues.map(function (k) { return esc(k) + ': ' + int(r.claimIssues[k]); }).join(' · ') + '</div>' : '');
 
-        var kpi = function (l, v, s) { return '<div class="col-md-6 col-xl-3"><div class="cfp-kpi"><div class="l">' + l + '</div><div class="v">' + v + '</div><div class="s">' + s + '</div></div></div>'; };
+        var kpi = function (l, v, s, cls) { return '<div class="col-md-6 col-xl-3"><div class="cfp-kpi ' + (cls || '') + '"><div class="l">' + l + '</div><div class="v">' + v + '</div><div class="s">' + s + '</div></div></div>'; };
         $('cfp-kpis').innerHTML =
-            kpi('Next 4 weeks', money(c.next4w, 'k'), 'weeks ending ' + md(c.next4wFrom) + '–' + md(c.next4wTo)) +
-            kpi(nw + '-week forecast', money(c.total, 'k'), 'about ' + money(c.weeklyAverage, 'k') + ' a week · last 13 weeks actual ' + money(c.actualWeeklyAverage, 'k') + ' a week') +
-            kpi('From claims already sent', money(c.fromBilledClaims, 'k'), pct(c.fromBilledShare, 0) + ' of the forecast') +
-            kpi('Open claims given no value', money(c.noValueExpected, 'k'), int(c.noValueClaims) + ' claims · expected amount, of ' + money(c.openExpected, 'k') + ' open');
+            kpi('Next 4 weeks', money(c.next4w), 'weeks ending ' + mdy(c.next4wFrom) + ' to ' + mdy(c.next4wTo)) +
+            kpi(nw + '-week forecast', money(c.total), 'about ' + money(c.weeklyAverage) + ' a week<br>last 13 weeks actual, same payers: ' + money(c.actualWeeklyAverage) + ' a week') +
+            kpi('From claims already sent', money(c.fromBilledClaims), pct(c.fromBilledShare, 0) + ' of the forecast', 'alt') +
+            kpi('Open claims given no value', money(c.noValueExpected), int(c.noValueClaims) + ' claims · expected amount, of ' + money(c.openExpected) + ' open', 'muted');
 
         syncControls(r);
         drawChart(r);
+        chartData(r);
 
         var cum = 0;
         table($('cfp-weekly'), [
@@ -149,8 +179,8 @@
         $('cfp-groups-sub').textContent = 'Insurers with ' + P.min_claims_own_pattern + '+ history claims are their own group; the rest share “All other paying payers”.';
         var g = r.byPayerGroup, unb = sum(wk, function (w) { return w.recentNotBilled; }), pnp = sum(wk, function (w) { return w.paidNotPosted; });
         var foot = [];
-        if (unb > 0) foot.push({ cls: 'text-muted', cells: ['Recent tests not yet billed (all insurers)', '', '', '', '', '', money(unb)] });
-        if (pnp > 0) foot.push({ cls: 'text-muted', cells: ['Paid, not posted (all insurers)', '', '', '', '', '', money(pnp)] });
+        if (unb > 0) foot.push({ cls: 'sub', cells: ['Recent tests not yet billed (all insurers)', '', '', '', '', '', money(unb)] });
+        if (pnp > 0) foot.push({ cls: 'sub', cells: ['Paid, not posted (all insurers)', '', '', '', '', '', money(pnp)] });
         foot.push({ cells: ['Total', int(sum(g, function (x) { return x.openClaimsInForecast; })), money(sum(g, function (x) { return x.theirExpected; })),
             money(sum(g, function (x) { return x.fromOpenClaims; })), money(sum(g, function (x) { return x.denialsWorking; })),
             money(sum(g, function (x) { return x.newBillings; })), money(c.total)] });
@@ -181,7 +211,30 @@
             { t: 'Paid by wk 4', f: function (x) { return pct(x.paidByWeek4); } }, { t: 'by wk 13', f: function (x) { return pct(x.paidByWeek13); } },
             { t: 'by wk 52', f: function (x) { return pct(x.paidByWeek52); } }, { t: 'Yield', f: function (x) { return pct(x.yieldAll); } }], r.paymentPatterns);
 
-        if (!S.btTouched) $('cfp-bt-asof').value = addDays(r.asOf, -91);
+        if (!S.btTouched) { $('cfp-bt-asof').value = addDays(r.asOf, -91); $('cfp-bt-asof2').value = addDays(r.asOf, -182); }
+        // Both back-tests run with each new forecast (as the workbook shows them); results are cached on the server.
+        var btKey = r.asOf + '|' + JSON.stringify(S.good.overrides) + '|' + $('cfp-bt-asof').value + '|' + $('cfp-bt-asof2').value;
+        if (btKey !== S.btKey) { S.btKey = btKey; runBacktests(); }
+    }
+
+    /** The chart's numbers: actual deposits (forecast payers and not-credentialed payers apart) and the forecast streams. */
+    function chartData(r) {
+        var hist = r.actualLast13Weeks, wk = r.weekly, nc = hist.some(function (h) { return h.notCredentialed > 0; });
+        var rows = hist.map(function (h) { return { we: h.weekEnding, act: h.total, nc: h.notCredentialed, fc: null }; })
+            .concat(wk.map(function (w) { return { we: w.weekEnding, act: null, nc: null, fc: w }; }));
+        var dash = function (v) { return v === null ? '' : money(v); };
+        var cols = [{ t: 'Week ending', l: 1, f: function (x) { return mdy(x.we); } },
+            { t: 'Actual, forecast payers', f: function (x) { return dash(x.act); } }];
+        if (nc) cols.push({ t: 'Actual, not credentialed', f: function (x) { return dash(x.nc); } });
+        cols.push({ t: 'Open billed claims', f: function (x) { return x.fc ? money(x.fc.openClaims) : ''; } },
+            { t: 'Denials being worked / paid not posted', f: function (x) { return x.fc ? money(x.fc.denialsWorking + x.fc.paidNotPosted) : ''; } },
+            { t: 'Not yet billed (recent + future tests)', f: function (x) { return x.fc ? money(x.fc.recentNotBilled + x.fc.newBillings) : ''; } },
+            { t: 'Forecast total', f: function (x) { return x.fc ? '<b>' + money(x.fc.total) + '</b>' : ''; } });
+        var foot = ['Total', money(sum(hist, function (h) { return h.total; }))];
+        if (nc) foot.push(money(sum(hist, function (h) { return h.notCredentialed; })));
+        foot.push(money(sum(wk, function (w) { return w.openClaims; })), money(sum(wk, function (w) { return w.denialsWorking + w.paidNotPosted; })),
+            money(sum(wk, function (w) { return w.recentNotBilled + w.newBillings; })), money(sum(wk, function (w) { return w.total; })));
+        table($('cfp-chartdata'), cols, rows, [{ cells: foot }]);
     }
 
     function drawChart(r) {
@@ -265,29 +318,68 @@
     // ------------------------------------------------------------------ back-test
 
     $('cfp-bt-asof').addEventListener('change', function () { S.btTouched = true; });
-    $('cfp-bt-run').addEventListener('click', function () {
-        var seq = ++S.btSeq, slot = $('cfp-bt');
-        slot.innerHTML = '<p class="small text-muted mb-0">Running&hellip;</p>';
-        post(BT_URL, { lab: LAB, asOf: S.last ? S.last.result.asOf : S.asOf, params: S.overrides, backtestAsOf: $('cfp-bt-asof').value || null })
-            .then(function (res) { if (seq === S.btSeq) renderBacktest(res.result); })
-            .catch(function (err) { if (seq === S.btSeq) slot.innerHTML = '<div class="alert alert-warning small py-2 mb-0">' + esc(err.message) + '</div>'; });
-    });
+    $('cfp-bt-asof2').addEventListener('change', function () { S.btTouched = true; });
+    $('cfp-bt-run').addEventListener('click', function () { runBacktests(); });
 
-    function renderBacktest(v) {
+    /** Runs the back-test for both dates; the note at the top of the page sums them up. */
+    function runBacktests() {
+        var seq = ++S.btSeq, slots = [['cfp-bt', 'cfp-bt-asof'], ['cfp-bt2', 'cfp-bt-asof2']], done = [];
+        $('cfp-note-bt').innerHTML = '';
+        slots.forEach(function (s, i) {
+            var date = $(s[1]).value;
+            if (!date) { $(s[0]).innerHTML = ''; done[i] = null; return; }
+            $(s[0]).innerHTML = '<p class="small text-muted mb-0">Running the back-test from ' + mdy(date) + '&hellip;</p>';
+            post(BT_URL, { lab: LAB, asOf: S.last ? S.last.result.asOf : S.asOf, params: S.good.overrides, backtestAsOf: date })
+                .then(function (res) {
+                    if (seq !== S.btSeq) return;
+                    renderBacktest(res.result, s[0], i);
+                    done[i] = res.result;
+                    if (done.filter(function (x) { return x !== undefined; }).length === slots.length) backtestNote(done);
+                })
+                .catch(function (err) {
+                    if (seq !== S.btSeq) return;
+                    $(s[0]).innerHTML = '<div class="alert alert-warning small py-2 mb-0">' + esc(err.message) + '</div>';
+                    done[i] = null;
+                });
+        });
+    }
+
+    function backtestNote(list) {
+        var ok = list.filter(function (v) { return v && v.result.differencePct !== null && v.completeWeeks === v.weeks; });
+        if (!ok.length) return;
+        var say = function (v) {
+            var d = v.result.differencePct;
+            return 'a forecast made on ' + mdy(v.result.asOf) + ' would have been ' + pct(Math.abs(d)) + (d < 0 ? ' below' : ' above') + ' actual';
+        };
+        var within = ok.every(function (v) { return Math.abs(v.result.differencePct) <= 0.10; });
+        $('cfp-note-bt').innerHTML = '<div class="alert ' + (within ? 'alert-success' : 'alert-warning') + ' small py-2">' +
+            (within ? 'Accuracy on past dates is within ±10%: ' : 'Accuracy on past dates is uneven: ') +
+            ok.map(say).join(within ? ', and ' : ', but ') + '. See Back-test below.</div>';
+    }
+
+    function renderBacktest(v, slotId, i) {
         var B = v.result, d = B.differencePct, ok = d !== null && Math.abs(d) <= 0.10;
-        var kpi = function (l, val, s) { return '<div class="col-md-4"><div class="cfp-kpi"><div class="l">' + l + '</div><div class="v">' + val + '</div><div class="s">' + (s || '') + '</div></div></div>'; };
-        $('cfp-bt').innerHTML = '<div class="row g-3 mb-2">' +
-            kpi('Forecast', money(B.forecastTotal, 'k'), 'as of ' + mdy(B.asOf)) +
-            kpi('Actual', money(B.actualTotal, 'k'), v.weeks + ' weeks ending ' + mdy(B.weekly[B.weekly.length - 1].weekEnding)) +
+        var kpi = function (l, val, s) { return '<div class="col-md-4"><div class="cfp-kpi"><div class="l">' + l + '</div><div class="v" style="font-size:1.25rem">' + val + '</div><div class="s">' + (s || '') + '</div></div></div>'; };
+        var slot = $(slotId), canvas = slotId + '-chart', tbl = slotId + '-table';
+        slot.innerHTML = '<h6 class="small fw-bold">Forecast made on ' + mdy(B.asOf) + '</h6><div class="row g-2 mb-2">' +
+            kpi('Forecast', money(B.forecastTotal), 'as of ' + mdy(B.asOf)) +
+            kpi('Actual', money(B.actualTotal), v.weeks + ' weeks ending ' + mdy(B.weekly[B.weekly.length - 1].weekEnding)) +
             kpi('Difference', d === null ? '—' : (d >= 0 ? '+' : '') + pct(d),
                 'average weekly miss ' + pct(B.meanAbsWeeklyMiss, 0) + (d === null ? '' : ' · <span class="badge ' + (ok ? 'bg-success' : 'bg-warning text-dark') + '">' + (ok ? 'within ±10%' : 'outside ±10%') + '</span>')) +
             '</div>' +
             (v.completeWeeks < v.weeks ? '<div class="alert alert-warning small py-2">Only ' + v.completeWeeks + ' of ' + v.weeks +
                 ' weeks have happened by the data date, so the actual total is incomplete. Pick an earlier date for a full comparison.</div>' : '') +
-            '<div class="cfp-chart sm"><canvas id="cfp-bt-chart"></canvas></div>';
+            '<div class="cfp-chart sm"><canvas id="' + canvas + '"></canvas></div>' +
+            '<div class="table-responsive mt-2"><table class="table table-sm num mb-0" id="' + tbl + '"></table></div>';
+        var n = 0;
+        table($(tbl), [{ t: 'Week', f: function () { return ++n; } }, { t: 'Week ending', l: 1, f: function (w) { return mdy(w.weekEnding); } },
+            { t: 'Forecast', f: function (w) { return money(w.forecast); } }, { t: 'Actual', f: function (w) { return money(w.actual); } },
+            { t: 'Difference', f: function (w) { return money(w.forecast - w.actual); } }], B.weekly,
+            [{ cells: ['Total', '', money(B.forecastTotal), money(B.actualTotal), money(B.forecastTotal - B.actualTotal)] }]);
         if (typeof Chart === 'undefined') return;
-        if (S.btChart) S.btChart.destroy();
-        S.btChart = new Chart($('cfp-bt-chart'), {
+        S.btCharts = S.btCharts || [];
+        if (S.btCharts[i]) S.btCharts[i].destroy();
+        S.btCharts[i] = new Chart($(canvas), {
             type: 'bar',
             data: {
                 labels: B.weekly.map(function (w) { return md(w.weekEnding); }),
@@ -306,17 +398,18 @@
 
     // ------------------------------------------------------------------ downloads (plan Part 12)
 
-    var DL_URL = { excel: root.dataset.exportExcelUrl, weekly: root.dataset.exportWeeklyUrl,
-        performance: root.dataset.exportPerformanceUrl, claims: root.dataset.exportClaimsUrl };
+    // One download: the whole page as an Excel workbook (every tab, the run shown, both back-tests, the Performance view).
+    var DL_URL = { excel: root.dataset.exportExcelUrl };
     var dlBusy = false;
 
-    /** The run shown (as-of and the accepted what-ifs), the back-test date for the workbook and the Performance tab's view. */
+    /** The run shown (as-of and the accepted what-ifs), both back-test dates and the Performance tab's view. */
     function downloadQuery(kind) {
         var q = { lab: LAB, asOf: S.last ? S.last.result.asOf : S.asOf };
         if (Object.keys(S.good.overrides).length) q.params = JSON.stringify(S.good.overrides);
-        if (kind === 'excel' && $('cfp-bt-asof').value) q.backtestAsOf = $('cfp-bt-asof').value;
+        if ($('cfp-bt-asof').value) q.backtestAsOf = $('cfp-bt-asof').value;
+        if ($('cfp-bt-asof2').value) q.backtestAsOf2 = $('cfp-bt-asof2').value;
         var pv = window.CashForecastPage.performanceView;
-        if ((kind === 'excel' || kind === 'performance') && pv) {
+        if (kind === 'excel' && pv) {
             var v = pv();
             Object.keys(v).forEach(function (k) { q[k] = v[k]; });
         }
@@ -335,7 +428,7 @@
         if (dlBusy) return;
         dlBusy = true;
         $('cfp-dl-btn').disabled = true;
-        $('cfp-dl-label').textContent = 'Preparing…';
+        $('cfp-dl-label').textContent = 'Preparing the workbook…';
         fetch(href, { credentials: 'same-origin' }).then(function (r) {
             var type = r.headers.get('Content-Type') || '';
             if (!r.ok || type.indexOf('text/html') >= 0) {
@@ -356,11 +449,12 @@
         }).catch(function (err) { alertBox(err.message); }).then(function () {
             dlBusy = false;
             $('cfp-dl-btn').disabled = false;
-            $('cfp-dl-label').textContent = 'Download';
+            $('cfp-dl-label').textContent = 'Download Excel';
         });
     }
 
-    root.querySelectorAll('[data-dl]').forEach(function (b) {
+    // The button sits in the page header, outside #cfp.
+    document.querySelectorAll('[data-dl]').forEach(function (b) {
         b.addEventListener('click', function () {
             var kind = this.dataset.dl, url = DL_URL[kind];
             if (!url || !S.last) return;
@@ -392,16 +486,15 @@
                 li.appendChild(b);
                 end.parentNode.insertBefore(li, end);
             });
-            $('cfp-weekly-head').classList.remove('d-none');
-            end.classList.remove('d-none');
-        }).catch(function () { /* the stored workbooks are optional; the live downloads still work */ });
+            $('cfp-weekly-btn').classList.remove('d-none');
+        }).catch(function () { /* the stored workbooks are optional; the live download still works */ });
     }
 
-    // ------------------------------------------------------------------ shared with the Performance tab
+    // ------------------------------------------------------------------ shared with the other tabs' scripts
 
     var listeners = [];
     window.CashForecastPage = {
-        lab: LAB, post: post, esc: esc, money: money, pct: pct, int: int, alert: alertBox,
+        lab: LAB, post: post, esc: esc, money: money, pct: pct, int: int, alert: alertBox, table: table, mdy: mdy, md: md, sum: sum, heat: heat,
         /** The as-of and what-ifs of the forecast shown, so other tabs score the same run. */
         runRequest: function () {
             return { lab: LAB, asOf: S.last ? S.last.result.asOf : S.asOf, params: JSON.parse(JSON.stringify(S.good.overrides)) };

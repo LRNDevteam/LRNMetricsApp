@@ -48,6 +48,9 @@ public sealed class ViewOnlyRoleFilter : IAsyncAuthorizationFilter
         "cashforecast/backtest",
         "cashforecast/performance",
         "cashforecast/drill",
+        "cashforecast/sheets",      // the workbook's other sheets for the same run - reading
+        "cashforecast/claimrows",   // claim detail pages (also needs the claim export right) - reading
+        "cashforecast/aiinsights",  // AI key insights for a tab of the run shown (nothing saved) - reading
     ];
 
     private readonly IConfiguration _configuration;
